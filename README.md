@@ -14,19 +14,26 @@ It tells you whether an IP address is a VPN, residential proxy, Tor node, relay 
 {deps, [vpndetection]}.
 ```
 
-Requires Erlang/OTP 27 or newer. There are no runtime dependencies: everything the client needs is in OTP. From Elixir, add `{:vpndetection, "~> 3.23"}` to your `mix.exs` deps and call it as `:vpndetection`.
+Requires Erlang/OTP 27 or newer. There are no runtime dependencies: everything the client needs is in OTP. From Elixir, add `{:vpndetection, "~> 4.0"}` to your `mix.exs` deps and call it as `:vpndetection`.
 
 ## Usage
 
-**Lookups need no API key to try.** The free plan answers each address's first lookups of the day without one: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status. A free API key answers your organization's first lookups each day with every field, and the basics with no cap: the same members, without `is_vpn` and the AS's `type`. The Data plan answers every field on every lookup. `is_bot` and the AS's `type` are in the full answers.
+**Lookups need no API key to try.** The free plan answers each address's first lookups of the day without one: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status. A free API key answers your organization's first lookups each day with every field. The Data plan answers every field on every lookup, up to its quota and overage cap. `is_bot` and the AS's `type` are in the full answers. Past a free key's day or a paid key's allowance an answer has only the basics and `cap_reached` true, and the call answers `{error, #{kind := quota_exceeded}}` carrying it, so the lookup never reads as a full answer by accident: see [A capped answer](#a-capped-answer).
 
 ```erlang
 Client = vpndetection:new(),
 
-{ok, Result} = vpndetection:lookup(Client, <<"45.83.91.1">>),
-maps:get(is_vpn, Result).                        % true
-maps:get(country, maps:get(location, Result)).   % the ISO 3166 country code
-maps:get(name, maps:get(asn, Result)).           % who runs the announcing network
+case vpndetection:lookup(Client, <<"45.83.91.1">>) of
+    {ok, Result} ->
+        maps:get(is_vpn, Result),                        % true
+        maps:get(country, maps:get(location, Result)),   % the ISO 3166 country code
+        maps:get(name, maps:get(asn, Result));           % who runs the announcing network
+    {error, #{kind := quota_exceeded, result := Basics}} ->
+        %% The allowance is used up: the answer has only the basics, and no is_vpn.
+        maps:get(is_relay, Basics);
+    {error, Error} ->
+        maps:get(message, Error)
+end.
 ```
 
 Every call answers `{ok, Term}` or `{error, Error}`. A client holds a cache, which is a process, so build one somewhere long lived and call `vpndetection:close(Client)` when you are finished with it.
@@ -164,6 +171,19 @@ It is also callable on its own, if you want it without a client:
 vpndetection:is_bogon(<<"10.0.0.1">>).   % true
 ```
 
+### A capped answer
+
+A key past its organization's allowance (a free key's full lookups for the UTC day, a paid key's quota with overage off, or its overage cap) is still answered, with the basics and `cap_reached` true. That answer raises: the lookup answers `{error, Error}` with `kind` `quota_exceeded`, `retryable` false and `status` 200, and the answer as `result`, so a catch still has the basics:
+
+```erlang
+case vpndetection:lookup(Client, <<"45.83.91.1">>) of
+    {ok, Result} -> maps:get(is_vpn, Result);
+    {error, #{kind := quota_exceeded, result := Basics}} -> maps:get(is_tor, Basics)
+end.
+```
+
+It is never retried, and no option turns it off. It covers `lookup`, `my_ip` with a key and each entry of a batch, whether the answer is fresh or from the cache: the cache holds a capped answer for a minute at most, and each hit raises again. A batch entry's value is that error, as a failing address's is. A private address and an answer to no key never carry the flag. When the day rolls over, or the quota or overage cap is raised in Billing, the next answer is a full one again. The middleware treats it as a failed lookup: the request is let through with nothing attached unless `fail_closed` is set, and the middleware logs it at error level, naming `quota_exceeded`, at most once a minute.
+
 ### Errors
 
 A failure answers `{error, Error}`, where `Error` is a map carrying a `kind` and a `retryable` flag:
@@ -181,7 +201,7 @@ end.
 
 `kind` is one of `bad_request`, `unauthorized`, `forbidden`, `rate_limited`, `quota_exceeded`, `server_error` or `network`. `status` carries the HTTP status where there was one.
 
-Note that `rate_limited` and `quota_exceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; but a spent quota needs your allowance raised or the window to roll over. The library retries rate limits for you, but not if your quota is exceeded. A lookup with no key past its address's lookups for the day is a spent quota too: it is sent once and comes back `quota_exceeded` with the API's message, and a free API key answers past it.
+Note that `rate_limited` and `quota_exceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; but a spent quota needs your allowance raised or the window to roll over. The library retries rate limits for you, but not if your quota is exceeded. A lookup with no key past its address's lookups for the day is a spent quota too: it is sent once and comes back `quota_exceeded` with the API's message, and a free API key answers past it. A capped answer, status 200, is the other `quota_exceeded`, and carries its `result`.
 
 ### Timeouts and retries
 
@@ -273,14 +293,13 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The free plan's basics leave out `is_bot`, `is_hosting`, `is_cdn`, the four proxy flags, the carrier, satellite and service flags, `company`, `abuse` and `bot`, and of the detail behind each flag they answer only Tor's and relay's; a free-plan key's answer carries `trial_expired`, true once your organization's lookups of the UTC day that answer every field are used up, and a paid key's carries `cap_reached`, true once its organization's overage cap is reached and the answer has the basics and `is_vpn`. Fields your plan does not include are simply not in the result map. Absent means "not in your plan"; a present `false` means "we checked, and no". Two members keep their types, so the result reads them where the answer left them out. The AS's `type` is a binary, so an answer without it reads `<<>>`, and `maps:is_key(<<"type">>, maps:get(asn, maps:get(raw, Result)))` tells the plan's gap from an AS with no type. `is_vpn` is a boolean, and it is absent from a free key's answer past its organization's full answers for the day, when `trial_expired` is true: the result reads `false` there, which means "not in this answer", never "not a VPN", and `maps:is_key(<<"is_vpn">>, maps:get(raw, Result))` tells the two apart.
+The free plan's basics leave out `is_bot`, `is_hosting`, `is_cdn`, the four proxy flags, the carrier, satellite and service flags, `company`, `abuse` and `bot`, and of the detail behind each flag they answer only Tor's and relay's. Fields your plan does not include are simply not in the result map. Absent means "not in your plan"; a present `false` means "we checked, and no". That holds for `is_vpn` and the AS's `type` too, which an answer with only the basics (a capped one) leaves out and a keyless answer leaves the `type` out of: a result never reads `false` or `<<>>` for them. `cap_reached` is on every answer to a key, `false` while it has every field.
 
 ```erlang
 maps:get(is_hosting, Result, false).   % when you only want the flag
 maps:is_key(is_hosting, Result).       % false on the free plan: not in your plan
-maps:get(trial_expired, Result, false). % true: a free-plan key's full answers for the day are used up
-maps:is_key(<<"is_vpn">>, maps:get(raw, Result)). % false: this answer has no is_vpn, so its false says nothing
-maps:get(cap_reached, Result, false).   % true: a paid key past its overage cap
+maps:find(is_vpn, Basics).             % error: a capped answer has no is_vpn, so there is nothing to read
+maps:find(type, maps:get(asn, Result)). % error: the AS's type is not in this answer
 ```
 
 ## Other Libraries

@@ -23,7 +23,7 @@ members() ->
              <<"hits_days_pct">>, <<"providers_num">>],
     #{
         <<"vpn">> => #{required => [<<"provider">>, <<"provider_name">>, <<"last_seen">>],
-                       optional => [<<"confidence">>, <<"method">>]},
+                       optional => [<<"confidence">>]},
         <<"hosting">> => #{required => Class, optional => []},
         <<"relay">> => #{required => Class, optional => []},
         <<"tor">> => #{required => Class, optional => []},
@@ -91,7 +91,16 @@ answer(#{tier := Tier} = Rung) ->
 
 fetch(#{tier := Tier} = Rung) ->
     {Client, Recorder} = client(Rung),
-    {ok, Result} = vpndetection:lookup(Client, ?PROBE),
+    {Capped, Result} = case vpndetection:lookup(Client, ?PROBE) of
+        {ok, Answer} ->
+            {false, Answer};
+        %% A free key past its organization's day answers the basics and raises. Staging's
+        %% key may be past its day, so the free rung takes either; no other rung may be
+        %% capped, so a paid key's raise is a failure here.
+        {error, #{kind := quota_exceeded, status := 200, result := Basics}} when Tier =:= <<"free">> ->
+            {true, Basics}
+    end,
+    ?assertEqual({Tier, Capped}, {Tier, maps:get(cap_reached, Result, false)}),
     Carried = staging_recorder:carried_key(Recorder),
     vpndetection:close(Client),
     staging_recorder:stop(Recorder),
@@ -103,7 +112,8 @@ fetch(#{tier := Tier} = Rung) ->
         undefined -> ok;
         _ -> ?assert(Carried, binary_to_list(<<Tier/binary, ": the key never reached the wire">>))
     end,
-    #{rung => Rung, result => Result, raw => maps:get(raw, Result), carried_key => Carried}.
+    #{rung => Rung, result => Result, raw => maps:get(raw, Result), carried_key => Carried,
+      capped => Capped}.
 
 %% @doc Drop the memoized answers. Only for a suite that has to look twice.
 forget() ->
@@ -136,26 +146,26 @@ assert_shape(Tier, Result, Raw) ->
     end,
     assert_paid_members(Tier, Result, Raw).
 
-%% `is_vpn' is on every answer but a free key's past its organization's full answers
-%% for the day, which says so with `trial_expired' true. There it is off the wire and
-%% the result reads `false', its non-optional type, so a `false' there says nothing
-%% about the address.
+%% `is_vpn' is on every answer but a capped one, which says so with `cap_reached' true
+%% (and the lookup raised it). Off the wire it is absent from the result, never
+%% `false', which would say "not a VPN" about an address the answer says nothing of.
 assert_is_vpn(Tier, Result, Raw) ->
-    Expired = maps:get(<<"trial_expired">>, Raw, false),
+    Capped = maps:get(<<"cap_reached">>, Raw, false),
+    ?assert(is_boolean(Capped), binary_to_list(<<Tier/binary, ": cap_reached must be a real boolean">>)),
     case maps:find(<<"is_vpn">>, Raw) of
         {ok, Served} ->
             ?assert(is_boolean(Served), binary_to_list(<<Tier/binary, ": is_vpn must be a real boolean">>)),
-            ?assertEqual({Tier, Served}, {Tier, maps:get(is_vpn, Result)});
+            ?assertEqual({Tier, {ok, Served}}, {Tier, maps:find(is_vpn, Result)});
         error ->
-            ?assertEqual({Tier, true}, {Tier, Expired},
-                         binary_to_list(<<Tier/binary, ": is_vpn is on every answer but a spent day's">>)),
-            ?assertEqual({Tier, false}, {Tier, maps:get(is_vpn, Result)})
+            ?assertEqual({Tier, true}, {Tier, Capped},
+                         binary_to_list(<<Tier/binary, ": is_vpn is on every answer but a capped one's">>)),
+            ?assertEqual({Tier, error}, {Tier, maps:find(is_vpn, Result)})
     end.
 
 %% `is_bot' and the AS's `type' are in the full answers, a paid plan's and a free
 %% key's within its organization's lookups of the day: each may be on the wire or
 %% off it, and a served one is the right type and reads as served. An AS without
-%% `type' reads `<<>>', its non-optional type.
+%% `type' has none in the result either.
 assert_paid_members(Tier, Result, Raw) ->
     case maps:find(<<"is_bot">>, Raw) of
         {ok, Bot} ->
@@ -168,9 +178,13 @@ assert_paid_members(Tier, Result, Raw) ->
         error ->
             ok;
         {ok, Asn} ->
-            Type = maps:get(<<"type">>, Asn, <<>>),
-            ?assert(is_binary(Type), binary_to_list(<<Tier/binary, ": the AS's type must be a string">>)),
-            ?assertEqual({Tier, Type}, {Tier, maps:get(type, maps:get(asn, Result))})
+            case maps:find(<<"type">>, Asn) of
+                {ok, Type} ->
+                    ?assert(is_binary(Type), binary_to_list(<<Tier/binary, ": the AS's type must be a string">>)),
+                    ?assertEqual({Tier, {ok, Type}}, {Tier, maps:find(type, maps:get(asn, Result))});
+                error ->
+                    ?assertEqual({Tier, error}, {Tier, maps:find(type, maps:get(asn, Result))})
+            end
     end.
 
 assert_member(Tier, Name, Spec, Result, Raw) ->

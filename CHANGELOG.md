@@ -2,6 +2,16 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 3.23.0 - 2026-11-29
+
+### Features
+
+- Read a free key's answer past its day's full answers: it has no is_vpn ([`9165998`](https://github.com/vpndetection-io/sdk-erlang/commit/916599870609a10337eafdbdd2634eb7feb67cf2))
+
+### Fixes
+
+- Re-pin the spec to 2026.11.28 ([`0a89d4f`](https://github.com/vpndetection-io/sdk-erlang/commit/0a89d4f32042332b720c159319cfca98aae94776))
+
 ## 3.22.1 - 2026-11-28
 
 ### Fixes

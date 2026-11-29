@@ -118,9 +118,7 @@ assert_served_by_tier(#{rung := #{tier := Tier}, result := Result, raw := Raw}) 
 %% Holds on every plan: presence is the plan, the value is the answer.
 assert_shape(Tier, Result, Raw) ->
     ?assert(is_binary(maps:get(<<"ip">>, Raw, undefined))),
-    Served = maps:get(<<"is_vpn">>, Raw, missing),
-    ?assert(is_boolean(Served), binary_to_list(<<Tier/binary, ": is_vpn is on every plan">>)),
-    ?assertEqual({Tier, Served}, {Tier, maps:get(is_vpn, Result)}),
+    assert_is_vpn(Tier, Result, Raw),
     maps:foreach(fun(Name, Spec) -> assert_member(Tier, Name, Spec, Result, Raw) end, members()),
     case maps:find(<<"web">>, Raw) of
         error ->
@@ -138,9 +136,26 @@ assert_shape(Tier, Result, Raw) ->
     end,
     assert_paid_members(Tier, Result, Raw).
 
-%% `is_bot' and the AS's `type' are a paid plan's: Unlimited serves them until the
-%% API stops, so each may be on the wire or off it, and a served one is the right
-%% type and reads as served. An AS without `type' reads `<<>>', its non-optional type.
+%% `is_vpn' is on every answer but a free key's past its organization's full answers
+%% for the day, which says so with `trial_expired' true. There it is off the wire and
+%% the result reads `false', its non-optional type, so a `false' there says nothing
+%% about the address.
+assert_is_vpn(Tier, Result, Raw) ->
+    Expired = maps:get(<<"trial_expired">>, Raw, false),
+    case maps:find(<<"is_vpn">>, Raw) of
+        {ok, Served} ->
+            ?assert(is_boolean(Served), binary_to_list(<<Tier/binary, ": is_vpn must be a real boolean">>)),
+            ?assertEqual({Tier, Served}, {Tier, maps:get(is_vpn, Result)});
+        error ->
+            ?assertEqual({Tier, true}, {Tier, Expired},
+                         binary_to_list(<<Tier/binary, ": is_vpn is on every answer but a spent day's">>)),
+            ?assertEqual({Tier, false}, {Tier, maps:get(is_vpn, Result)})
+    end.
+
+%% `is_bot' and the AS's `type' are in the full answers, a paid plan's and a free
+%% key's within its organization's lookups of the day: each may be on the wire or
+%% off it, and a served one is the right type and reads as served. An AS without
+%% `type' reads `<<>>', its non-optional type.
 assert_paid_members(Tier, Result, Raw) ->
     case maps:find(<<"is_bot">>, Raw) of
         {ok, Bot} ->

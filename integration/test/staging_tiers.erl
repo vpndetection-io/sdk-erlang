@@ -7,7 +7,7 @@
 %% client and every comparison against it is vacuously true.
 -module(staging_tiers).
 
--export([rungs/0, unauth/0, trial/0, paid/0, max/0, observable/0, key/1, skip_reason/1, ladder_skip/0, notice/1]).
+-export([rungs/0, unauth/0, free/0, paid/0, max/0, observable/0, key/1, skip_reason/1, ladder_skip/0, notice/1]).
 
 -export_type([rung/0]).
 
@@ -16,10 +16,10 @@
 %% Ascending, one rung per plan tier. `widens' is what the rung promises against
 %% whichever observable rung sits below it: the first paid tier serves strictly
 %% more than no key; every paid plan answers the same fields, so a higher paid
-%% tier only keeps what the one under it serves. The trial rung's key is on the
-%% free plan: its answer is a paid one while its organization's trial of every
-%% field lasts, and Unlimited's after, so it promises nothing and is never the
-%% rung a later one is compared against.
+%% tier only keeps what the one under it serves. The free rung's key is on the
+%% free plan: its answer has every field while its organization's lookups of the
+%% UTC day answer every field, and the basics after, so it promises nothing and
+%% is never the rung a later one is compared against.
 %%
 %% Field COUNTS are deliberately absent. Pinning "starter answers seven fields"
 %% turns a pricing change into a red SDK build; the relation between the tiers is
@@ -28,7 +28,7 @@
 rungs() ->
     [
         #{tier => <<"unauth">>, secret => undefined, widens => false},
-        #{tier => <<"trial">>, secret => "VPNDETECTION_STAGING_KEY_FREE", widens => false},
+        #{tier => <<"free">>, secret => "VPNDETECTION_STAGING_KEY_FREE", widens => false},
         #{tier => <<"starter">>, secret => "VPNDETECTION_STAGING_KEY_STARTER", widens => true},
         #{tier => <<"scale">>, secret => "VPNDETECTION_STAGING_KEY_SCALE", widens => false},
         #{tier => <<"max">>, secret => "VPNDETECTION_STAGING_KEY_MAX", widens => false}
@@ -38,8 +38,8 @@ rungs() ->
 unauth() ->
     hd(rungs()).
 
--spec trial() -> rung().
-trial() ->
+-spec free() -> rung().
+free() ->
     lists:nth(2, rungs()).
 
 %% @doc The cheapest rung a batch can run on: POST /batch needs a paid plan.

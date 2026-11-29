@@ -3,10 +3,12 @@
 %% Nothing here pins a field COUNT. The tiers are asserted as a RELATION, each
 %% one serving a superset of the tier below it, so a pricing change stays a
 %% pricing change instead of arriving as a red SDK build. What a served answer
-%% must satisfy on every tier: `ip' and `is_vpn' always; a present flag is a real
-%% boolean; a field a higher tier serves is ABSENT on a lower one rather than
-%% false; a populated detail object carries its documented keys; an empty one
-%% means its flag is false.
+%% must satisfy on every tier: `ip' always, and `is_vpn' unless a free key's answer
+%% says its organization's full answers for the day are spent (`trial_expired'
+%% true); a present flag is a real boolean; a field a higher tier serves is ABSENT
+%% on a lower one rather than false, bar the `is_vpn' the result holds at false; a
+%% populated detail object carries its documented keys; an empty one means its
+%% flag is false.
 -module(lookup_integration_tests).
 
 -include_lib("eunit/include/eunit.hrl").
@@ -55,7 +57,9 @@ ladder() ->
             undefined ->
                 ok;
             #{rung := #{tier := BelowTier}} ->
-                BelowKeys = tier_keys(Below),
+                %% A free key's basics have no `is_vpn', which the rung below it,
+                %% a lookup with no key, serves: so it is no drop.
+                BelowKeys = tier_keys(Below) -- spent_days_gap(Rung, Fixture),
                 [?assert(lists:member(Key, Keys),
                          binary_to_list(<<(maps:get(tier, Rung))/binary, " drops ", Key/binary,
                                           ", which ", BelowTier/binary, " serves">>))
@@ -72,7 +76,7 @@ ladder() ->
                 end
         end,
         case maps:get(tier, Rung) of
-            <<"trial">> -> Below;
+            <<"free">> -> Below;
             _ -> Fixture
         end
     end, undefined, staging_tiers:observable()),
@@ -83,22 +87,33 @@ ladder() ->
 tier_keys(Fixture) ->
     staging_fixtures:wire_keys(Fixture) -- [<<"trial_expired">>].
 
-a_free_plan_keys_answer_is_a_paid_one_or_unlimiteds_and_says_which_test_() ->
-    {timeout, 60, fun() -> when_trial(fun trial_answer/0) end}.
+%% What the free rung's answer lacks that the one below serves, when the
+%% organization's full answers for the day are spent: `is_vpn'. Nothing is lacking
+%% while they last, and no other rung is ever short of the one below it.
+spent_days_gap(#{tier := <<"free">>}, #{raw := #{<<"trial_expired">> := true}}) ->
+    [<<"is_vpn">>];
+spent_days_gap(_Rung, _Fixture) ->
+    [].
 
-trial_answer() ->
-    Raw = maps:get(raw, staging_fixtures:answer(staging_tiers:trial())),
+a_free_plan_keys_answer_is_the_full_one_or_the_basics_and_says_which_test_() ->
+    {timeout, 60, fun() -> when_free(fun free_answer/0) end}.
+
+free_answer() ->
+    Result = staging_fixtures:answer(staging_tiers:free()),
+    Raw = maps:get(raw, Result),
     Expired = maps:get(<<"trial_expired">>, Raw, missing),
     ?assert(is_boolean(Expired), "a free-plan key answers trial_expired"),
-    %% Answered in full while the organization's trial of every field lasts, and
-    %% as Unlimited's after: which half a run sees depends on the trial.
-    ?assertEqual(not Expired, maps:is_key(<<"is_hosting">>, Raw)).
+    %% Every field while the organization's lookups of the UTC day answer every
+    %% field, and the basics after: which half a run sees depends on the day's
+    %% count, and `trial_expired' says which. The basics have no `is_vpn'.
+    ?assertEqual(not Expired, maps:is_key(<<"is_hosting">>, Raw)),
+    ?assertEqual(not Expired, maps:is_key(<<"is_vpn">>, Raw)).
 
 a_free_plan_keys_batch_of_two_is_refused_as_a_bad_request_once_test_() ->
-    {timeout, 120, fun() -> when_trial(fun trial_batch_of_two/0) end}.
+    {timeout, 120, fun() -> when_free(fun free_batch_of_two/0) end}.
 
-trial_batch_of_two() ->
-    {Client, Recorder} = staging_fixtures:client(staging_tiers:trial()),
+free_batch_of_two() ->
+    {Client, Recorder} = staging_fixtures:client(staging_tiers:free()),
     Probe = staging_fixtures:probe(),
 
     Got = vpndetection:lookup_batch(Client, [Probe, <<"8.8.8.8">>]),
@@ -112,22 +127,26 @@ trial_batch_of_two() ->
     staging_recorder:stop(Recorder).
 
 a_free_plan_keys_batch_of_one_is_answered_test_() ->
-    {timeout, 120, fun() -> when_trial(fun trial_batch_of_one/0) end}.
+    {timeout, 120, fun() -> when_free(fun free_batch_of_one/0) end}.
 
-trial_batch_of_one() ->
-    {Client, Recorder} = staging_fixtures:client(staging_tiers:trial()),
+free_batch_of_one() ->
+    {Client, Recorder} = staging_fixtures:client(staging_tiers:free()),
     Probe = staging_fixtures:probe(),
 
     Got = vpndetection:lookup_batch(Client, [Probe]),
 
     ?assertMatch({ok, _}, maps:get(Probe, Got)),
-    {ok, #{raw := Raw}} = maps:get(Probe, Got),
-    ?assert(is_boolean(maps:get(<<"trial_expired">>, Raw, missing))),
+    {ok, #{raw := Raw} = Answer} = maps:get(Probe, Got),
+    Expired = maps:get(<<"trial_expired">>, Raw, missing),
+    ?assert(is_boolean(Expired)),
+    %% Past the day's full answers the entry has no `is_vpn', and reads `false'.
+    ?assertEqual(not Expired, maps:is_key(<<"is_vpn">>, Raw)),
+    ?assertMatch(#{is_vpn := _}, Answer),
     vpndetection:close(Client),
     staging_recorder:stop(Recorder).
 
-when_trial(Run) ->
-    case staging_tiers:skip_reason(staging_tiers:trial()) of
+when_free(Run) ->
+    case staging_tiers:skip_reason(staging_tiers:free()) of
         undefined -> Run();
         Reason -> staging_tiers:notice("SKIPPED: " ++ Reason)
     end.
@@ -161,7 +180,10 @@ absent_below([#{rung := #{tier := Tier}, result := Result} = Lower | Above]) ->
     OnTheWire = staging_fixtures:wire_keys(Lower),
     Higher = lists:usort(lists:append([staging_fixtures:wire_keys(F) || F <- Above])),
     [?assertEqual({Tier, Key, error}, {Tier, Key, staging_fixtures:served_field(Result, Key)})
-     || Key <- Higher, not lists:member(Key, OnTheWire)],
+     || Key <- Higher, not lists:member(Key, OnTheWire), Key =/= <<"is_vpn">>],
+    %% The one member the result holds at its type: off the wire, it reads false.
+    [?assertEqual({Tier, is_vpn, {ok, false}}, {Tier, is_vpn, staging_fixtures:served_field(Result, <<"is_vpn">>)})
+     || not lists:member(<<"is_vpn">>, OnTheWire)],
     absent_below(Above).
 
 a_bogon_is_answered_without_touching_the_network_test_() ->

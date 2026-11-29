@@ -1,5 +1,5 @@
-%% A spent trial's or a reached cap's answer can change as soon as the
-%% organization's trial, plan or cap does, so it is cached for a minute at most
+%% A free key's basics or a reached cap's answer can change as soon as the
+%% organization's day, plan or cap does, so it is cached for a minute at most
 %% rather than for the client's TTL.
 -module(vpndetection_cache_life_tests).
 

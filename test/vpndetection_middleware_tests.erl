@@ -180,7 +180,7 @@ a_missing_member_warns_once_or_fails_on_request_test() ->
                  vpndetection_middleware:evaluate(Strict, view(undefined, #{}))),
     vpndetection_stub:stop(Stub).
 
-%% Unlimited answers the AS without its `type' and without `is_bot', both a paid
+%% The free plan answers the AS without its `type' and without `is_bot', both a paid
 %% plan's. A condition on either never matches, and is reported by its path.
 keyless_answer() ->
     #{<<"is_vpn">> => false,
@@ -258,6 +258,59 @@ a_condition_on_is_bot_without_a_key_is_reported_and_never_matches_test() ->
                                block_condition => [#{is_bot => true}, #{asn => #{type => <<"hosting">>}}],
                                on_missing_field => ignore}),
     ?assertMatch({ok, #{blocked := false}}, vpndetection_middleware:evaluate(Quiet, view(undefined, #{}))),
+    vpndetection_stub:stop(Stub).
+
+%% A free key past its organization's full answers for the day gets the basics, with
+%% no `is_vpn'. The result reads it `false', and a condition on it must not take that
+%% for an answer: it never matches, and is reported as a plan gap by its name, a
+%% cached answer included. Through 3.22.1 the answer was refused outright.
+basics_answer() ->
+    (maps:remove(<<"is_vpn">>, keyless_answer()))#{<<"is_relay">> => false, <<"is_tor">> => false,
+                                                   <<"trial_expired">> => true}.
+
+a_condition_on_is_vpn_past_the_days_full_answers_is_a_plan_gap_and_never_a_false_test() ->
+    Warnings = collector(),
+    {Stub, Warned} = serving(basics_answer(),
+                             #{ip_selector => fixed(?PUBLIC_IP),
+                               block_condition => #{is_vpn => true},
+                               on_warn => sink(Warnings)}),
+    [?assertMatch({ok, #{blocked := false, result := #{is_vpn := false, trial_expired := true}}},
+                  vpndetection_middleware:evaluate(Warned, view(undefined, #{})))
+     || _ <- [1, 2]],
+    ?assertMatch([_], seen(Warnings)),
+    ?assertNotEqual(nomatch, binary:match(hd(seen(Warnings)), <<"is_vpn">>)),
+
+    {ok, Strict} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP),
+                                block_condition => #{is_vpn => true},
+                                on_missing_field => error}),
+    ?assertMatch({error, {missing_members, [<<"is_vpn">>], _}},
+                 vpndetection_middleware:evaluate(Strict, view(undefined, #{}))),
+    %% A served is_vpn still blocks, and a flag the basics do serve still matches.
+    {ok, Served} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP),
+                                block_condition => [#{is_vpn => true}, #{asn => #{country => <<"US">>}}],
+                                on_missing_field => ignore}),
+    ?assertMatch({ok, #{blocked := true}}, vpndetection_middleware:evaluate(Served, view(undefined, #{}))),
+    vpndetection_stub:stop(Stub),
+
+    {Paid, Core} = serving((basics_answer())#{<<"is_vpn">> => true},
+                           #{ip_selector => fixed(?PUBLIC_IP),
+                             block_condition => #{is_vpn => true},
+                             on_missing_field => error}),
+    ?assertMatch({ok, #{blocked := true}}, vpndetection_middleware:evaluate(Core, view(undefined, #{}))),
+    vpndetection_stub:stop(Paid).
+
+a_cached_answer_without_is_vpn_still_reports_the_member_unsent_test() ->
+    Stub = vpndetection_stub:start(#{?PUBLIC_IP => #{status => 200,
+                                                      body => (basics_answer())#{<<"ip">> => ?PUBLIC_IP}}}),
+    Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), retries => 0}),
+    {ok, Core} = vpndetection_middleware:new(#{client => Client, ip_selector => fixed(?PUBLIC_IP),
+                                               block_condition => #{is_vpn => true},
+                                               on_missing_field => error}),
+    [?assertMatch({error, {missing_members, [<<"is_vpn">>], _}},
+                  vpndetection_middleware:evaluate(Core, view(undefined, #{})))
+     || _ <- [1, 2]],
+    ?assertEqual(1, vpndetection_stub:calls(Stub)),
+    vpndetection:close(Client),
     vpndetection_stub:stop(Stub).
 
 %% An empty detail object is a false flag's real answer, never a plan gap.

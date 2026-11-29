@@ -57,7 +57,7 @@ a_condition_on_the_verdict_refuses_a_spoofed_crawler_test() ->
     ?assertEqual(true, maps:get(blocked, Spoofed)),
     ?assertEqual(false, maps:get(blocked, Verified)).
 
-%% A keyless client, or a free key past its trial, is never answered a verdict:
+%% A keyless client, or a free key past its day's full answers, is never answered a verdict:
 %% nothing is let through, and `on_missing_field' says so once, or fails the
 %% request when set to `error'.
 a_served_answer_with_no_verdict_is_reported_once_test() ->

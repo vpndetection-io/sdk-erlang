@@ -46,8 +46,9 @@
 %% The most addresses POST /batch takes in one call; a larger batch is sent in
 %% chunks of this size.
 -define(BATCH_MAX, 1000).
-%% What a lookup answer must be, whatever the plan: `ip' and `is_vpn' always,
-%% and every other member typed wherever it is present.
+%% What a lookup answer must be, whatever the plan: `ip' always, and every other
+%% member typed wherever it is present, `is_vpn' among them, which a free key's
+%% answer past its organization's full answers for the day leaves out.
 -define(LOOKUP, {whole, lookup_shape()}).
 
 -opaque client() :: #{
@@ -107,9 +108,12 @@ new() ->
 
 %% @doc Build a client.
 %%
-%% `api_key' is optional: without one a lookup is on Unlimited, the free plan,
-%% answering `ip', `is_vpn', the Tor and relay members, `is_anycast', `hostname',
-%% `location' and `asn' (without its `type') with no daily or monthly cap. A batch needs a key on a paid plan. An empty or
+%% `api_key' is optional, since lookups need no key to try: the free plan answers
+%% each address's first lookups of the day without one, with `ip', `is_vpn', the
+%% Tor and relay members, `is_anycast', `hostname', `location' and `asn' (without
+%% its `type'). A free API key answers your organization's first lookups each
+%% day with every field, and the basics with no cap. The Data plan answers every
+%% field on every lookup. A batch needs a key on a paid plan. An empty or
 %% blank key is no key, and so are `false', which is what `os:getenv/1' answers
 %% for a variable that is not set, and `nil', Elixir's `System.get_env/1' answer
 %% for one. The key is trimmed, so one read from a file
@@ -199,10 +203,10 @@ lookup(Client, Ip) ->
 %% total.
 %%
 %% `user_agent' in `Options' sends the `User-Agent' of the request you are
-%% deciding on. With every field (a paid plan, or the trial) the answer then
-%% carries `user_agent': the agent it names, its kind, and whether this address
-%% bears it out (`verdict' is `verified', `spoofed', `unverifiable' or
-%% `not_bot'). An empty agent is none, and one past 1024 characters is sent
+%% deciding on. With every field (a paid plan, or a free key's full answers) the
+%% answer then carries `user_agent': the agent it names, its kind, and whether
+%% this address bears it out (`verdict' is `verified', `spoofed', `unverifiable'
+%% or `not_bot'). An empty agent is none, and one past 1024 characters is sent
 %% whole, since the API cuts it there and answers. The answer is cached apart
 %% from the address's plain answer and from another agent's. A bogon is still
 %% answered locally, with no `user_agent'.
@@ -261,9 +265,9 @@ my_entitlement(Client) ->
 %%
 %% Usage counts against the ALLOWANCE WINDOW - on a paid plan the anniversary
 %% of the subscription, not the calendar month and not the billing period, and
-%% on the free plan the trial - and it is the same number a lookup is gated
-%% on. `hard_limit' is `null' when we never stop serving, which is not the
-%% same as a limit of zero.
+%% on the free plan the UTC day's lookups answered with every field - and it is
+%% the same number a lookup is gated on. `hard_limit' is `null' when we never
+%% stop serving, which is not the same as a limit of zero.
 %%
 %% Deliberately NOT cached: the whole point is what has been spent, and a cached
 %% answer is a wrong one within seconds of the next request.
@@ -921,8 +925,8 @@ get_json(Client, Path, Query, Member) ->
 %% be absent or null, and every one present has the spec's type. `standing',
 %% `license_type', `format', `outcome', `confidence' and `tier' stay strings,
 %% open sets as the spec documents them, and a sample row is an object whatever
-%% its columns. `plan' marks the AS's `type', which only a paid plan or the trial
-%% answers: absent, never null.
+%% its columns. `plan' marks a member only some answers carry, the AS's `type' and
+%% `is_vpn': absent, never null.
 lookup_shape() ->
     Class = {object, [{<<"provider">>, string, false}, {<<"confidence">>, string, false},
                       {<<"last_seen">>, date, false}, {<<"provider_name">>, string, false}]},
@@ -974,7 +978,7 @@ lookup_shape() ->
                       {<<"phone">>, string, false}, {<<"address">>, string, false},
                       {<<"country">>, string, false}, {<<"network">>, string, false},
                       {<<"validated">>, boolean, false}, {<<"unvalidated_since">>, string, false}]},
-    {object, [{<<"ip">>, string, true}, {<<"is_vpn">>, boolean, true} | Flags] ++
+    {object, [{<<"ip">>, string, true}, {<<"is_vpn">>, boolean, plan} | Flags] ++
              [{<<"vpn">>, {object, [{<<"provider">>, string, false}, {<<"last_seen">>, date, false},
                                      {<<"confidence">>, string, false}, {<<"method">>, string, false},
                                      {<<"provider_name">>, string, false}]}, false},

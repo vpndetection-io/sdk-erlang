@@ -32,7 +32,7 @@
 -type outcome() :: answer() | retry.
 
 -define(FLIGHT_TAG, '$vpndetection_flight').
-%% The longest a spent trial's or a reached cap's answer is held.
+%% The longest a free key's basics or a reached cap's answer is held.
 -define(REDUCED_TTL_MS, 60000).
 
 -record(state, {entries :: ets:table(), order :: ets:table(), max :: pos_integer(),
@@ -307,8 +307,8 @@ store(State, Ip, Result, ExpiresAt) ->
     evict(State),
     State#state{seq = Seq}.
 
-%% A reduced answer, a spent trial's or a reached cap's, can change as soon as the
-%% organization's trial, plan or cap does, so it stays a minute at most rather
+%% A reduced answer, a free key's basics or a reached cap's, can change as soon as
+%% the organization's day, plan or cap does, so it stays a minute at most rather
 %% than the TTL. It is still cached, or a busy process would send every repeat of
 %% an address to the API.
 life_ms(#{trial_expired := true}, TtlMs) -> min(TtlMs, ?REDUCED_TTL_MS);

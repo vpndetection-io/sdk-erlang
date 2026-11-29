@@ -825,7 +825,7 @@ a_2xx_the_call_cannot_read_is_a_retried_server_error_test_() ->
                  ?assertEqual(One, Two),
                  One
              end}],
-    WrongTypes = [{"lookup", <<"{\"ip\":\"1.1.1.1\"}">>}, {"lookup", <<"{\"ip\":null,\"is_vpn\":false}">>},
+    WrongTypes = [{"lookup", <<"{\"is_vpn\":false}">>}, {"lookup", <<"{\"ip\":null,\"is_vpn\":false}">>},
                   {"my_entitlement", <<"{\"org_id\":\"o\",\"apikey\":{},\"plan\":{}}">>},
                   {"database_list", <<"{\"databases\":{}}">>}, {"database_list", <<"{\"databases\":null}">>},
                   {"database_list", <<"{\"databases\":[1]}">>}, {"database_checksums", <<"{\"checksums\":[]}">>},
@@ -971,7 +971,7 @@ an_answer_of_the_wrong_shape_is_a_retried_server_error_test_() ->
             assert_unreadable(Body, maps:get(Name, Calls))
         end} || {Name, From, To} <- Cases].
 
-%% An Unlimited answer carries the AS without its `type', a paid plan's member.
+%% The free plan's answer carries the AS without its `type', a paid plan's member.
 %% It reads, and `type' keeps its non-optional binary type: `<<>>' for what was
 %% not sent, with `raw' showing the API left it out. A `type' that is sent reads
 %% as served. Through 3.21.1 `type' was required, so a keyless lookup failed.
@@ -1017,6 +1017,87 @@ a_keyless_answer_without_the_networks_type_reads_test_() ->
         ?assertEqual(false, maps:is_key(<<"type">>, Wire)),
         vpndetection:close(C)
       end}].
+
+%% A free key past its organization's full answers for the day gets the basics:
+%% no `is_vpn' and no AS `type', and `trial_expired' true. It reads, and `is_vpn'
+%% keeps its non-optional type: `false' for what was not sent, with `raw' showing
+%% the API left it out, so `false' there means "not in this answer", never "not a
+%% VPN". An `is_vpn' that is sent reads as served, and one that is null or not a
+%% boolean is still the retried server_error. Through 3.22.1 the member was
+%% required, so a free key's lookup past the day's full answers failed.
+-define(BASICS, <<"{\"ip\":\"1.1.1.1\",\"is_relay\":false,\"is_tor\":false,\"trial_expired\":true,"
+    "\"asn\":{\"asn\":13335,\"name\":\"Cloudflare, Inc.\",\"domain\":\"cloudflare.com\","
+    "\"prefix\":\"1.1.1.0/24\",\"country\":\"US\",\"rpki_status\":\"valid\"}}">>).
+
+an_answer_without_is_vpn_reads_with_it_held_at_false_test_() ->
+    Reads = fun(Client, Result) ->
+        ?assertMatch({ok, #{ip := <<"1.1.1.1">>, is_vpn := false, is_relay := false, is_tor := false,
+                            trial_expired := true}}, Result),
+        {ok, #{raw := Wire}} = Result,
+        ?assertEqual(false, maps:is_key(<<"is_vpn">>, Wire)),
+        vpndetection:close(Client)
+    end,
+    Client = fun(Body) ->
+        vpndetection:new(#{http => fun(_) -> {ok, #{status => 200, headers => [], body => Body}} end,
+                           retries => 0, cache => false})
+    end,
+    Entry = fun(Body) -> <<"{\"results\":{\"1.1.1.1\":", Body/binary, "},\"errors\":{}}">> end,
+    [{"lookup", fun() -> C = Client(?BASICS), Reads(C, vpndetection:lookup(C, <<"1.1.1.1">>)) end},
+     {"my_ip", fun() -> C = Client(?BASICS), Reads(C, vpndetection:my_ip(C)) end},
+     {"a batch entry", fun() ->
+        C = Client(Entry(?BASICS)),
+        #{<<"1.1.1.1">> := One} = vpndetection:lookup_batch(C, [<<"1.1.1.1">>]),
+        Reads(C, One)
+      end},
+     {"an is_vpn that is sent reads as served", fun() ->
+        Body = binary:replace(?BASICS, <<"\"is_relay\"">>, <<"\"is_vpn\":true,\"is_relay\"">>),
+        ?assertNotEqual(?BASICS, Body),
+        C = Client(Body),
+        ?assertMatch({ok, #{is_vpn := true, raw := #{<<"is_vpn">> := true}}}, vpndetection:lookup(C, <<"1.1.1.1">>)),
+        vpndetection:close(C)
+      end},
+     {"a cached answer still shows is_vpn unsent", fun() ->
+        C = vpndetection:new(#{http => fun(_) -> {ok, #{status => 200, headers => [], body => ?BASICS}} end,
+                               retries => 0}),
+        {ok, _} = vpndetection:lookup(C, <<"1.1.1.1">>),
+        Reads(C, vpndetection:lookup(C, <<"1.1.1.1">>))
+      end}]
+    ++ [{"an is_vpn of " ++ binary_to_list(Wrong) ++ " is refused", fun() ->
+            Body = binary:replace(?BASICS, <<"\"is_relay\"">>, <<"\"is_vpn\":", Wrong/binary, ",\"is_relay\"">>),
+            ?assertNotEqual(?BASICS, Body),
+            assert_unreadable(Body, fun(C) -> vpndetection:lookup(C, <<"1.1.1.1">>) end),
+            assert_unreadable(Body, fun vpndetection:my_ip/1),
+            Sent = counters:new(1, []),
+            Http = fun(_) -> counters:add(Sent, 1, 1), {ok, #{status => 200, headers => [], body => Entry(Body)}} end,
+            C = vpndetection:new(#{retries => 2, http => Http, cache => false}),
+            ?assertMatch(#{<<"1.1.1.1">> := {error, #{kind := server_error, status := 200}}},
+                         vpndetection:lookup_batch(C, [<<"1.1.1.1">>])),
+            ?assertEqual(1, counters:get(Sent, 1))
+         end} || Wrong <- [<<"null">>, <<"\"true\"">>, <<"1">>, <<"0">>, <<"[]">>, <<"{}">>]].
+
+%% A 429 with no Retry-After is a keyless lookup past its address's allowance for
+%% the day, and a free API key answers past it: never sent again, `quota_exceeded'
+%% with the API's own message, for the address lookup and for the batch's whole
+%% call. The origin counts what reaches it, so a retry cannot hide.
+a_429_without_retry_after_is_sent_once_and_keeps_the_apis_message_test_() ->
+    {timeout, 30, fun() ->
+        Message = <<"lookups without an API key are used up for today; "
+                    "a free key answers on: https://app.vpndetection.io/auth/signup">>,
+        Origin = vpndetection_origin:start(#{spent => Message}),
+        Client = vpndetection:new(#{base_url => vpndetection_origin:base_url(Origin), retries => 3,
+                                    cache => false, timeout_ms => 5000}),
+        Want = #{kind => quota_exceeded, retryable => false, status => 429, message => Message},
+
+        ?assertEqual({error, Want}, vpndetection:lookup(Client, <<"45.83.91.1">>)),
+        ?assertEqual(1, vpndetection_origin:hits(Origin, <<"/45.83.91.1">>)),
+        ?assertEqual({error, Want}, vpndetection:my_ip(Client)),
+
+        Batch = vpndetection:lookup_batch(Client, [<<"45.83.91.1">>, <<"45.83.91.2">>]),
+        ?assertEqual(#{<<"45.83.91.1">> => {error, Want}, <<"45.83.91.2">> => {error, Want}}, Batch),
+        ?assertEqual(1, vpndetection_origin:hits(Origin, <<"/batch">>)),
+        vpndetection:close(Client),
+        vpndetection_origin:stop(Origin)
+    end}.
 
 %% RFC 3339 allows `t' and `z' in lowercase, and any fraction or offset; through
 %% 3.10.1 a lowercase date-time failed the call as unreadable.

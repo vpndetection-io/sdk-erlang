@@ -316,7 +316,8 @@ verified(past, #{bot := #{verified := true}}) -> true;
 verified(_Claim, _Result) -> false.
 
 %% An agent was sent and a served answer carries no verdict: a keyless client, or
-%% a free key past its trial, is never answered one, so nothing is let through.
+%% a free key past its day's full answers, is never answered one, so nothing is
+%% let through.
 %% A bogon is answered locally, with none.
 report_verdict(_Core, {agent, _}, #{user_agent := _}) ->
     ok;
@@ -325,7 +326,7 @@ report_verdict(_Core, {agent, _}, #{is_bogon := true}) ->
 report_verdict(Core, {agent, _}, _Result) ->
     report(Core, [<<"user_agent">>],
            <<"allow_bots sent the request's user agent, and the answer carries no user_agent verdict, "
-             "so no crawler is let through: a keyless client, or a free key past its trial, is never "
+             "so no crawler is let through: a keyless client, or a free key past its day's full answers, is never "
              "answered one">>);
 report_verdict(_Core, _Claim, _Result) ->
     ok.

@@ -107,8 +107,7 @@ assert_shape(#{<<"body">> := Body, <<"status">> := Status, <<"expect">> := Expec
     end, maps:get(<<"present">>, Expect, #{})),
     %% The whole point of the corpus: a plan-gated member the server did not send
     %% must be ABSENT, which is a different answer from present-and-false.
-    [?assertEqual({K, error}, {K, maps:find(atom(K), Result)})
-     || K <- maps:get(<<"absent">>, Expect, [])],
+    [assert_left_out(K, Result) || K <- maps:get(<<"absent">>, Expect, [])],
     [?assertEqual({K, #{}}, {K, maps:get(atom(K), Result, missing)})
      || K <- maps:get(<<"emptyPresent">>, Expect, [])],
     %% Every key is read, so an expectation the corpus adds cannot pass here
@@ -118,6 +117,15 @@ assert_shape(#{<<"body">> := Body, <<"status">> := Status, <<"expect">> := Expec
     [assert_detail(Obj, Expect, Result) || Obj <- ?LOOKUP_MEMBERS],
     vpndetection:close(Client),
     vpndetection_stub:stop(Stub).
+
+%% A member the wire left out is absent from the result map. `is_vpn' is the one
+%% exception, held at its non-optional type: it reads `false', and `raw' still shows
+%% the answer did not carry it, so it stays among the members the wire left out.
+assert_left_out(<<"is_vpn">>, Result) ->
+    ?assertEqual({<<"is_vpn">>, {ok, false}}, {<<"is_vpn">>, maps:find(is_vpn, Result)}),
+    ?assertEqual({<<"is_vpn">>, false}, {<<"is_vpn">>, maps:is_key(<<"is_vpn">>, maps:get(raw, Result))});
+assert_left_out(K, Result) ->
+    ?assertEqual({K, error}, {K, maps:find(atom(K), Result)}).
 
 %% A member the case names: a detail object key for key, a list such as `web'
 %% row for row, and a value such as `hostname' as it is.

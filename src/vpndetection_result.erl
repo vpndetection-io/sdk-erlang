@@ -9,15 +9,22 @@
 %% A detail map that is present but empty (`#{}') means the flag above it is
 %% false, as does an empty `web' list. A populated one always carries every one
 %% of its keys.
+%%
+%% `is_vpn' is absent from the answer to a free key past its organization's full
+%% answers for the day, when `trial_expired' is true. The result keeps its type
+%% and reads `false' then, and `false' there means "not in this answer", never
+%% "not a VPN": `maps:is_key(<<"is_vpn">>, maps:get(raw, Result))' tells the
+%% two apart, and `trial_expired' says which answer it is.
 -module(vpndetection_result).
 
 -export([from_wire/1, bogon/1]).
 
 -export_type([result/0, detail/0, location/0, asn/0, company/0, abuse/0, user_agent/0]).
 
-%% `is_vpn', `is_bogon' and `raw' are the only keys always present. A tag here
-%% would be attached to the next FUNCTION by edoc and collide with its own,
-%% which breaks doc chunk generation outright, so the prose lives on the module.
+%% `is_vpn', `is_bogon' and `raw' are the only keys always present, and `is_vpn'
+%% reads `false' where the answer left it out. A tag here would be attached to
+%% the next FUNCTION by edoc and collide with its own, which breaks doc chunk
+%% generation outright, so the prose lives on the module.
 -type result() :: #{
     ip := binary(),
     is_vpn := boolean(),
@@ -69,14 +76,16 @@
     hostname => binary(),
     abuse => abuse(),
     %% What the API made of the user agent the lookup sent, with every field (a
-    %% paid plan, or the trial). Absent when no agent was sent, and on a bogon.
+    %% paid plan, or a free key's full answers). Absent when no agent was sent, and on
+%% a bogon.
     user_agent => user_agent(),
     %% On answers to a key on the free plan only: false while its organization's
-    %% trial of every field lasts, true once the answer has Unlimited's.
+    %% lookups of the UTC day answer every field, true once those are used up and
+    %% the answer has the basics, with no `is_vpn' and no AS `type'.
     trial_expired => boolean(),
     %% On answers to a key on a paid plan only: false while the answer has every
     %% field, true once its organization's overage cap is reached and the answer
-    %% has Unlimited's. Lookups answered past the cap are not billed.
+    %% has the basics and `is_vpn'. Lookups answered past the cap are not billed.
     cap_reached => boolean()
 }.
 
@@ -217,9 +226,11 @@
 %%
 %% Folding over what the body HAS is what preserves absent-versus-false: a key
 %% the server did not send cannot appear in the fold, so no plan-gated member
-%% can be invented as `false'. The AS's `type' is the one exception, held at its
-%% non-optional type: an answer without it (a keyless one) reads `<<>>' there,
-%% and `raw' shows the API did not send it.
+%% can be invented as `false'. Two members are the exception, held at their
+%% non-optional types: the AS's `type', which an answer without it (a keyless
+%% one) reads `<<>>', and `is_vpn', which a free key's answer past its
+%% organization's full answers for the day reads `false'. `raw' shows the API did
+%% not send either, and the middleware reads presence from it.
 -spec from_wire(map()) -> result().
 from_wire(Body) when is_map(Body) ->
     Mapped = maps:fold(fun(K, V, Acc) -> Acc#{key(K) => value(V)} end, #{}, Body),
@@ -228,7 +239,7 @@ from_wire(Body) when is_map(Body) ->
         #{asn := Asn} when is_map(Asn) -> Mapped#{asn => Asn#{type => <<>>}};
         _ -> Mapped
     end,
-    Held#{is_bogon => maps:get(is_bogon, Held, false), raw => Body}.
+    Held#{is_vpn => maps:get(is_vpn, Held, false), is_bogon => maps:get(is_bogon, Held, false), raw => Body}.
 
 %% @doc The answer a bogon gets, in the full shape the API serves at its widest plan:
 %% `is_bogon' true and every other flag false, every detail empty, an empty `web'

@@ -90,6 +90,7 @@ serve(Socket, Counter, Options) ->
             timer:sleep(maps:get(delay_ms, Options, 0)),
             case {maps:find(body_pace, Options), Path} of
                 {{ok, Pace}, _} -> paced(Socket, Pace);
+                {error, _} when is_map_key(spent, Options) -> spent(Socket, maps:get(spent, Options));
                 {error, <<"/batch">>} -> respond_batch(Socket, Body);
                 {error, <<"/flaky">>} -> flaky(Socket, Counter);
                 {error, _} -> respond(Socket, Path, Query, Options)
@@ -168,6 +169,11 @@ flaky(Socket, Counter) ->
                   <<"<Error><Code>SlowDown</Code></Error>">>);
         _ -> respond(Socket, <<"/dataset">>, <<>>, #{})
     end.
+
+%% A 429 with no `Retry-After': an allowance spent for the day, whatever is asked.
+spent(Socket, Message) ->
+    send(Socket, 429, [{<<"content-type">>, <<"application/json">>}],
+         iolist_to_binary(json:encode(#{<<"error">> => Message}))).
 
 %% A batch is answered from the addresses in its body, every one not a VPN.
 respond_batch(Socket, Body) ->
@@ -264,6 +270,7 @@ send(Socket, Status, Headers, Body) ->
 phrase(200) -> "OK";
 phrase(302) -> "Found";
 phrase(403) -> "Forbidden";
+phrase(429) -> "Too Many Requests";
 phrase(_) -> "Status".
 
 ask(Pid, Message) ->

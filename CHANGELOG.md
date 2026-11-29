@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.0.0 - 2026-11-29
+
+### Breaking changes
+
+- Raise quota_exceeded on a capped answer, with the basics as its result ([`70a4024`](https://github.com/vpndetection-io/sdk-erlang/commit/70a40241d3bc1381bffe4e1b800b6f7250b8d0bb))
+- Read is_vpn and the AS's type as absent, and drop trial_expired and vpn.method ([`998705d`](https://github.com/vpndetection-io/sdk-erlang/commit/998705d881b6a5b159f3568c1143cde135c3403f))
+- Middleware: a capped lookup fails open, logged at most once a minute ([`fc75753`](https://github.com/vpndetection-io/sdk-erlang/commit/fc7575359919c3596bc876c085c44433c0fd4dd7))
+
+### Fixes
+
+- Re-pin the spec to 2026.11.29 ([`3801d5b`](https://github.com/vpndetection-io/sdk-erlang/commit/3801d5bd184823a33a488fdd8df2e56b573d693d))
+
 ## 3.23.0 - 2026-11-29
 
 ### Features

@@ -10,26 +10,25 @@
 %% false, as does an empty `web' list. A populated one always carries every one
 %% of its keys.
 %%
-%% `is_vpn' is absent from the answer to a free key past its organization's full
-%% answers for the day, when `trial_expired' is true. The result keeps its type
-%% and reads `false' then, and `false' there means "not in this answer", never
-%% "not a VPN": `maps:is_key(<<"is_vpn">>, maps:get(raw, Result))' tells the
-%% two apart, and `trial_expired' says which answer it is.
+%% `is_vpn' and the AS's `type' are absent from an answer that has only the basics,
+%% as every other member a plan does not serve is, so a basics answer never reads
+%% `false' or `<<>>' for them. Such an answer, with `cap_reached' true, is the
+%% error the lookup raises, `quota_exceeded', carrying it as `result'.
 -module(vpndetection_result).
 
 -export([from_wire/1, bogon/1]).
 
 -export_type([result/0, detail/0, location/0, asn/0, company/0, abuse/0, user_agent/0]).
 
-%% `is_vpn', `is_bogon' and `raw' are the only keys always present, and `is_vpn'
-%% reads `false' where the answer left it out. A tag here would be attached to
-%% the next FUNCTION by edoc and collide with its own, which breaks doc chunk
-%% generation outright, so the prose lives on the module.
+%% `ip', `is_bogon' and `raw' are the only keys always present. A tag here would be
+%% attached to the next FUNCTION by edoc and collide with its own, which breaks
+%% doc chunk generation outright, so the prose lives on the module.
 -type result() :: #{
     ip := binary(),
-    is_vpn := boolean(),
     is_bogon := boolean(),
     raw := map(),
+    %% Absent from an answer with only the basics.
+    is_vpn => boolean(),
     is_hosting => boolean(),
     is_relay => boolean(),
     is_tor => boolean(),
@@ -79,21 +78,17 @@
     %% paid plan, or a free key's full answers). Absent when no agent was sent, and on
 %% a bogon.
     user_agent => user_agent(),
-    %% On answers to a key on the free plan only: false while its organization's
-    %% lookups of the UTC day answer every field, true once those are used up and
-    %% the answer has the basics, with no `is_vpn' and no AS `type'.
-    trial_expired => boolean(),
-    %% On answers to a key on a paid plan only: false while the answer has every
-    %% field, true once its organization's overage cap is reached and the answer
-    %% has the basics and `is_vpn'. Lookups answered past the cap are not billed.
+    %% On every answer to a key, and no other: false while the answer has every
+    %% field, true once its organization's allowance is used (a free key's full
+    %% answers for the UTC day, a paid key's quota or overage cap) and the answer
+    %% has the basics, with no `is_vpn' and no AS `type'. A true one is never
+    %% returned as `{ok, Result}': it is the `result' of the `quota_exceeded' error.
     cap_reached => boolean()
 }.
 
-%% `method' is deprecated: no plan is answered with it since 2026-10-20.
 -type detail() :: #{
     provider => binary(),
     confidence => binary(),
-    method => binary(),
     first_seen => binary(),
     last_seen => binary(),
     hits => integer(),
@@ -177,14 +172,14 @@
 
 %% The AS announcing the address, on every answer, with or without a key: `asn'
 %% is 0 and the rest empty where no announcement covers it. `type', the kind of
-%% network the AS runs, is a paid plan's: an answer that does not serve it reads
-%% `<<>>' here, and `raw' shows the API left it out.
+%% network the AS runs, is a paid plan's and a free key's full answers': absent
+%% from an answer that does not serve it.
 -type asn() :: #{
     asn := non_neg_integer(),
     name := binary(),
     domain := binary(),
-    type := binary(),
     prefix := binary(),
+    type => binary(),
     country => binary(),
     rpki_status => binary()
 }.
@@ -226,20 +221,13 @@
 %%
 %% Folding over what the body HAS is what preserves absent-versus-false: a key
 %% the server did not send cannot appear in the fold, so no plan-gated member
-%% can be invented as `false'. Two members are the exception, held at their
-%% non-optional types: the AS's `type', which an answer without it (a keyless
-%% one) reads `<<>>', and `is_vpn', which a free key's answer past its
-%% organization's full answers for the day reads `false'. `raw' shows the API did
-%% not send either, and the middleware reads presence from it.
+%% can be invented as `false' or `<<>>', `is_vpn' and the AS's `type' included.
+%% `is_bogon' alone is held, at `false', for an answer that carries none; `raw'
+%% is the body as served, and the middleware reads presence from it.
 -spec from_wire(map()) -> result().
 from_wire(Body) when is_map(Body) ->
     Mapped = maps:fold(fun(K, V, Acc) -> Acc#{key(K) => value(V)} end, #{}, Body),
-    Held = case Mapped of
-        #{asn := #{type := _}} -> Mapped;
-        #{asn := Asn} when is_map(Asn) -> Mapped#{asn => Asn#{type => <<>>}};
-        _ -> Mapped
-    end,
-    Held#{is_vpn => maps:get(is_vpn, Held, false), is_bogon => maps:get(is_bogon, Held, false), raw => Body}.
+    Mapped#{is_bogon => maps:get(is_bogon, Mapped, false), raw => Body}.
 
 %% @doc The answer a bogon gets, in the full shape the API serves at its widest plan:
 %% `is_bogon' true and every other flag false, every detail empty, an empty `web'
@@ -338,7 +326,6 @@ key(<<"is_resproxy">>) -> is_resproxy;
 key(<<"is_dcproxy">>) -> is_dcproxy;
 key(<<"is_mobproxy">>) -> is_mobproxy;
 key(<<"is_pubproxy">>) -> is_pubproxy;
-key(<<"trial_expired">>) -> trial_expired;
 key(<<"cap_reached">>) -> cap_reached;
 key(<<"vpn">>) -> vpn;
 key(<<"hosting">>) -> hosting;
@@ -353,7 +340,6 @@ key(<<"pubproxy">>) -> pubproxy;
 key(<<"provider">>) -> provider;
 key(<<"provider_name">>) -> provider_name;
 key(<<"confidence">>) -> confidence;
-key(<<"method">>) -> method;
 key(<<"first_seen">>) -> first_seen;
 key(<<"last_seen">>) -> last_seen;
 key(<<"hits">>) -> hits;

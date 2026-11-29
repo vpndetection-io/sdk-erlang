@@ -972,18 +972,19 @@ an_answer_of_the_wrong_shape_is_a_retried_server_error_test_() ->
         end} || {Name, From, To} <- Cases].
 
 %% The free plan's answer carries the AS without its `type', a paid plan's member.
-%% It reads, and `type' keeps its non-optional binary type: `<<>>' for what was
-%% not sent, with `raw' showing the API left it out. A `type' that is sent reads
-%% as served. Through 3.21.1 `type' was required, so a keyless lookup failed.
+%% It reads, and `type' is ABSENT from the AS, never `<<>>', as `raw' shows the API
+%% left it out. A `type' that is sent reads as served. Through 3.23.0 an AS
+%% without `type' read `<<>>' there.
 -define(KEYLESS, <<"{\"ip\":\"1.1.1.1\",\"is_vpn\":false,\"is_relay\":false,\"is_tor\":false,"
     "\"asn\":{\"asn\":13335,\"name\":\"Cloudflare, Inc.\",\"domain\":\"cloudflare.com\","
     "\"prefix\":\"1.1.1.0/24\",\"country\":\"US\",\"rpki_status\":\"valid\"}}">>).
 
-a_keyless_answer_without_the_networks_type_reads_test_() ->
+a_keyless_answer_without_the_networks_type_reads_it_absent_test_() ->
     Reads = fun(Client, Result) ->
-        ?assertMatch({ok, #{asn := #{asn := 13335, name := <<"Cloudflare, Inc.">>, type := <<>>,
+        ?assertMatch({ok, #{asn := #{asn := 13335, name := <<"Cloudflare, Inc.">>,
                                      prefix := <<"1.1.1.0/24">>, country := <<"US">>}}}, Result),
-        {ok, #{raw := #{<<"asn">> := Wire}}} = Result,
+        {ok, #{asn := Asn, raw := #{<<"asn">> := Wire}}} = Result,
+        ?assertEqual(error, maps:find(type, Asn)),
         ?assertEqual(false, maps:is_key(<<"type">>, Wire)),
         vpndetection:close(Client)
     end,
@@ -1007,33 +1008,32 @@ a_keyless_answer_without_the_networks_type_reads_test_() ->
                      vpndetection:lookup(C, <<"1.1.1.1">>)),
         vpndetection:close(C)
       end},
-     {"a cached answer still shows the type unsent", fun() ->
+     {"a cached answer still has no type", fun() ->
         C = vpndetection:new(#{http => fun(_) -> {ok, #{status => 200, headers => [], body => ?KEYLESS}} end,
                                retries => 0}),
         {ok, _} = vpndetection:lookup(C, <<"1.1.1.1">>),
         Again = vpndetection:lookup(C, <<"1.1.1.1">>),
-        ?assertMatch({ok, #{asn := #{type := <<>>}}}, Again),
-        {ok, #{raw := #{<<"asn">> := Wire}}} = Again,
+        {ok, #{asn := Asn, raw := #{<<"asn">> := Wire}}} = Again,
+        ?assertEqual(error, maps:find(type, Asn)),
         ?assertEqual(false, maps:is_key(<<"type">>, Wire)),
         vpndetection:close(C)
       end}].
 
-%% A free key past its organization's full answers for the day gets the basics:
-%% no `is_vpn' and no AS `type', and `trial_expired' true. It reads, and `is_vpn'
-%% keeps its non-optional type: `false' for what was not sent, with `raw' showing
-%% the API left it out, so `false' there means "not in this answer", never "not a
-%% VPN". An `is_vpn' that is sent reads as served, and one that is null or not a
-%% boolean is still the retried server_error. Through 3.22.1 the member was
-%% required, so a free key's lookup past the day's full answers failed.
--define(BASICS, <<"{\"ip\":\"1.1.1.1\",\"is_relay\":false,\"is_tor\":false,\"trial_expired\":true,"
+%% An answer without `is_vpn' reads it ABSENT, never `false', which would say "not a
+%% VPN" about an address the answer says nothing of; `raw' shows the API left it
+%% out. An `is_vpn' that is sent reads as served, and one that is null or not a
+%% boolean is still the retried server_error. A capped answer is such an answer,
+%% and raises: it is read through the error's `result' in the capped tests. Through
+%% 3.23.0 an answer without `is_vpn' read `false' there.
+-define(NO_IS_VPN, <<"{\"ip\":\"1.1.1.1\",\"is_relay\":false,\"is_tor\":false,"
     "\"asn\":{\"asn\":13335,\"name\":\"Cloudflare, Inc.\",\"domain\":\"cloudflare.com\","
     "\"prefix\":\"1.1.1.0/24\",\"country\":\"US\",\"rpki_status\":\"valid\"}}">>).
 
-an_answer_without_is_vpn_reads_with_it_held_at_false_test_() ->
+an_answer_without_is_vpn_reads_it_absent_test_() ->
     Reads = fun(Client, Result) ->
-        ?assertMatch({ok, #{ip := <<"1.1.1.1">>, is_vpn := false, is_relay := false, is_tor := false,
-                            trial_expired := true}}, Result),
-        {ok, #{raw := Wire}} = Result,
+        ?assertMatch({ok, #{ip := <<"1.1.1.1">>, is_relay := false, is_tor := false}}, Result),
+        {ok, #{raw := Wire} = Answer} = Result,
+        ?assertEqual(error, maps:find(is_vpn, Answer)),
         ?assertEqual(false, maps:is_key(<<"is_vpn">>, Wire)),
         vpndetection:close(Client)
     end,
@@ -1042,29 +1042,29 @@ an_answer_without_is_vpn_reads_with_it_held_at_false_test_() ->
                            retries => 0, cache => false})
     end,
     Entry = fun(Body) -> <<"{\"results\":{\"1.1.1.1\":", Body/binary, "},\"errors\":{}}">> end,
-    [{"lookup", fun() -> C = Client(?BASICS), Reads(C, vpndetection:lookup(C, <<"1.1.1.1">>)) end},
-     {"my_ip", fun() -> C = Client(?BASICS), Reads(C, vpndetection:my_ip(C)) end},
+    [{"lookup", fun() -> C = Client(?NO_IS_VPN), Reads(C, vpndetection:lookup(C, <<"1.1.1.1">>)) end},
+     {"my_ip", fun() -> C = Client(?NO_IS_VPN), Reads(C, vpndetection:my_ip(C)) end},
      {"a batch entry", fun() ->
-        C = Client(Entry(?BASICS)),
+        C = Client(Entry(?NO_IS_VPN)),
         #{<<"1.1.1.1">> := One} = vpndetection:lookup_batch(C, [<<"1.1.1.1">>]),
         Reads(C, One)
       end},
      {"an is_vpn that is sent reads as served", fun() ->
-        Body = binary:replace(?BASICS, <<"\"is_relay\"">>, <<"\"is_vpn\":true,\"is_relay\"">>),
-        ?assertNotEqual(?BASICS, Body),
+        Body = binary:replace(?NO_IS_VPN, <<"\"is_relay\"">>, <<"\"is_vpn\":true,\"is_relay\"">>),
+        ?assertNotEqual(?NO_IS_VPN, Body),
         C = Client(Body),
         ?assertMatch({ok, #{is_vpn := true, raw := #{<<"is_vpn">> := true}}}, vpndetection:lookup(C, <<"1.1.1.1">>)),
         vpndetection:close(C)
       end},
-     {"a cached answer still shows is_vpn unsent", fun() ->
-        C = vpndetection:new(#{http => fun(_) -> {ok, #{status => 200, headers => [], body => ?BASICS}} end,
+     {"a cached answer still has no is_vpn", fun() ->
+        C = vpndetection:new(#{http => fun(_) -> {ok, #{status => 200, headers => [], body => ?NO_IS_VPN}} end,
                                retries => 0}),
         {ok, _} = vpndetection:lookup(C, <<"1.1.1.1">>),
         Reads(C, vpndetection:lookup(C, <<"1.1.1.1">>))
       end}]
     ++ [{"an is_vpn of " ++ binary_to_list(Wrong) ++ " is refused", fun() ->
-            Body = binary:replace(?BASICS, <<"\"is_relay\"">>, <<"\"is_vpn\":", Wrong/binary, ",\"is_relay\"">>),
-            ?assertNotEqual(?BASICS, Body),
+            Body = binary:replace(?NO_IS_VPN, <<"\"is_relay\"">>, <<"\"is_vpn\":", Wrong/binary, ",\"is_relay\"">>),
+            ?assertNotEqual(?NO_IS_VPN, Body),
             assert_unreadable(Body, fun(C) -> vpndetection:lookup(C, <<"1.1.1.1">>) end),
             assert_unreadable(Body, fun vpndetection:my_ip/1),
             Sent = counters:new(1, []),

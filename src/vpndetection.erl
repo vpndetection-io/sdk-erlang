@@ -47,8 +47,8 @@
 %% chunks of this size.
 -define(BATCH_MAX, 1000).
 %% What a lookup answer must be, whatever the plan: `ip' always, and every other
-%% member typed wherever it is present, `is_vpn' among them, which a free key's
-%% answer past its organization's full answers for the day leaves out.
+%% member typed wherever it is present, `is_vpn' among them, which an answer with
+%% only the basics leaves out.
 -define(LOOKUP, {whole, lookup_shape()}).
 
 -opaque client() :: #{
@@ -939,7 +939,7 @@ lookup_shape() ->
                                                 <<"is_pubproxy">>, <<"is_anycast">>, <<"is_carrier">>,
                                                 <<"is_satellite">>, <<"is_ssh">>, <<"is_smtp">>, <<"is_web">>,
                                                 <<"is_dns_resolver">>, <<"is_bittorrent">>,
-                                                <<"trial_expired">>, <<"cap_reached">>]],
+                                                <<"cap_reached">>]],
     Bot = {object, [{<<"provider">>, string, false}, {<<"provider_name">>, string, false},
                     {<<"agents">>, {list, string}, false}, {<<"categories">>, {list, string}, false},
                     {<<"verified">>, boolean, false}, {<<"identity">>, string, false},
@@ -980,7 +980,7 @@ lookup_shape() ->
                       {<<"validated">>, boolean, false}, {<<"unvalidated_since">>, string, false}]},
     {object, [{<<"ip">>, string, true}, {<<"is_vpn">>, boolean, plan} | Flags] ++
              [{<<"vpn">>, {object, [{<<"provider">>, string, false}, {<<"last_seen">>, date, false},
-                                     {<<"confidence">>, string, false}, {<<"method">>, string, false},
+                                     {<<"confidence">>, string, false},
                                      {<<"provider_name">>, string, false}]}, false},
               {<<"hosting">>, Class, false}, {<<"relay">>, Class, false}, {<<"tor">>, Class, false},
               {<<"cdn">>, Class, false}, {<<"bot">>, Bot, false}, {<<"resproxy">>, Proxy, false}, {<<"dcproxy">>, Proxy, false},

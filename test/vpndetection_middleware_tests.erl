@@ -260,23 +260,22 @@ a_condition_on_is_bot_without_a_key_is_reported_and_never_matches_test() ->
     ?assertMatch({ok, #{blocked := false}}, vpndetection_middleware:evaluate(Quiet, view(undefined, #{}))),
     vpndetection_stub:stop(Stub).
 
-%% A free key past its organization's full answers for the day gets the basics, with
-%% no `is_vpn'. The result reads it `false', and a condition on it must not take that
-%% for an answer: it never matches, and is reported as a plan gap by its name, a
-%% cached answer included. Through 3.22.1 the answer was refused outright.
+%% An answer without `is_vpn' reads it absent, and a condition on it must not take
+%% that for an answer: it never matches, and is reported as a plan gap by its name,
+%% a cached answer included. A capped answer is never one: it is a failed lookup.
 basics_answer() ->
-    (maps:remove(<<"is_vpn">>, keyless_answer()))#{<<"is_relay">> => false, <<"is_tor">> => false,
-                                                   <<"trial_expired">> => true}.
+    (maps:remove(<<"is_vpn">>, keyless_answer()))#{<<"is_relay">> => false, <<"is_tor">> => false}.
 
-a_condition_on_is_vpn_past_the_days_full_answers_is_a_plan_gap_and_never_a_false_test() ->
+a_condition_on_an_absent_is_vpn_is_a_plan_gap_and_never_a_false_test() ->
     Warnings = collector(),
     {Stub, Warned} = serving(basics_answer(),
                              #{ip_selector => fixed(?PUBLIC_IP),
                                block_condition => #{is_vpn => true},
                                on_warn => sink(Warnings)}),
-    [?assertMatch({ok, #{blocked := false, result := #{is_vpn := false, trial_expired := true}}},
-                  vpndetection_middleware:evaluate(Warned, view(undefined, #{})))
-     || _ <- [1, 2]],
+    [begin
+         {ok, #{blocked := false, result := Result}} = vpndetection_middleware:evaluate(Warned, view(undefined, #{})),
+         ?assertEqual(error, maps:find(is_vpn, Result))
+     end || _ <- [1, 2]],
     ?assertMatch([_], seen(Warnings)),
     ?assertNotEqual(nomatch, binary:match(hd(seen(Warnings)), <<"is_vpn">>)),
 
@@ -407,6 +406,118 @@ a_nil_key_builds_a_keyless_client_and_warns_once_test() ->
     ?assertMatch([_], seen(Warnings)),
     ?assertNotEqual(nomatch, binary:match(hd(seen(Warnings)), <<"System.get_env/1">>)),
     vpndetection_middleware:close(Core).
+
+%%% ------------------------------------------------------- a capped lookup
+
+%% A capped lookup is a failed lookup: the base raised `quota_exceeded', so nothing of
+%% the answer is attached and no condition is evaluated, the request is let through
+%% (`fail_closed' refuses it, as it does any failed lookup), and the failure is logged
+%% at error level, naming `quota_exceeded', at most once a minute per core.
+corpus_a_capped_lookup_fails_open_and_closed_only_when_asked_test() ->
+    #{<<"body">> := Body, <<"condition">> := Condition, <<"expect">> := Expect} = corpus(<<"capped">>),
+    #{<<"failOpen">> := Open, <<"failClosed">> := Closed, <<"log">> := Log} = Expect,
+    ?assertEqual([<<"failClosed">>, <<"failOpen">>, <<"log">>], lists:sort(maps:keys(Expect))),
+    ?assertEqual([<<"atMostPerSeconds">>, <<"level">>, <<"names">>], lists:sort(maps:keys(Log))),
+    ?assertEqual(60, maps:get(<<"atMostPerSeconds">>, Log)),
+    Stub = vpndetection_stub:start(#{?PUBLIC_IP => #{body => Body}}),
+    Handler = log_to_self(),
+    {ok, Opened} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => Condition}),
+    {ok, Found} = vpndetection_middleware:evaluate(Opened, view(undefined, #{})),
+    ?assertEqual(not maps:get(<<"passes">>, Open), maps:get(blocked, Found)),
+    ?assertEqual(maps:get(<<"attached">>, Open), maps:get(result, Found) =/= undefined),
+    ?assertMatch(#{kind := quota_exceeded, retryable := false, status := 200}, maps:get(error, Found)),
+    ?assertEqual(error, maps:find(result, maps:get(error, Found))),
+
+    {ok, Refusing} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => Condition,
+                                  fail_closed => true}),
+    {ok, Blocked} = vpndetection_middleware:evaluate(Refusing, view(undefined, #{})),
+    ?assertEqual(not maps:get(<<"passes">>, Closed), maps:get(blocked, Blocked)),
+    ?assertEqual(undefined, maps:get(result, Blocked)),
+
+    %% One line per core: each of the two has logged once, at the level the corpus names.
+    Lines = logged(),
+    ?assertEqual(2, length(Lines)),
+    [begin
+         ?assertEqual(atom(maps:get(<<"level">>, Log)), Level),
+         ?assertNotEqual(nomatch, binary:match(Line, maps:get(<<"names">>, Log)))
+     end || {Level, Line} <- Lines],
+    logger:remove_handler(Handler),
+    vpndetection_stub:stop(Stub).
+
+%% With no condition either: the lookup failed, so nothing is attached and nothing
+%% is evaluated.
+a_capped_lookup_attaches_nothing_with_no_condition_test() ->
+    Stub = vpndetection_stub:start(#{?PUBLIC_IP => #{body => capped_body()}}),
+    Handler = log_to_self(),
+    {ok, Core} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP)}),
+    ?assertMatch({ok, #{blocked := false, ip := ?PUBLIC_IP, result := undefined,
+                        error := #{kind := quota_exceeded}}},
+                 vpndetection_middleware:evaluate(Core, view(undefined, #{}))),
+    ?assertMatch([{error, _}], logged()),
+    logger:remove_handler(Handler),
+    vpndetection_stub:stop(Stub).
+
+%% Many capped requests log once in the minute, naming no figure and no plan; an
+%% uncapped request, a failure that is no cap and a bogon log nothing; and a
+%% minute later the next capped one logs again.
+a_capped_lookup_logs_at_most_once_a_minute_per_core_test() ->
+    Capped = vpndetection_stub:start(#{?PUBLIC_IP => #{body => capped_body()}}),
+    Full = vpndetection_stub:start(#{?PUBLIC_IP => #{body => #{<<"ip">> => ?PUBLIC_IP, <<"is_vpn">> => true,
+                                                              <<"cap_reached">> => false}}}),
+    Broken = vpndetection_stub:start(#{?PUBLIC_IP => #{status => 500, body => #{<<"error">> => <<"boom">>}}}),
+    Handler = log_to_self(),
+    {ok, Core} = core(Capped, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+    [{ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{})) || _ <- lists:seq(1, 25)],
+    [{Level, Line}] = logged(),
+    ?assertEqual(error, Level),
+    ?assertNotEqual(nomatch, binary:match(Line, <<"quota_exceeded">>)),
+    ?assertEqual(nomatch, binary:match(Line, <<"plan">>)),
+    ?assertEqual(nomatch, re:run(Line, "[0-9]", [{capture, none}])),
+
+    %% An uncapped answer, a 500 and a bogon.
+    {ok, Uncapped} = core(Full, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+    ?assertMatch({ok, #{blocked := true}}, vpndetection_middleware:evaluate(Uncapped, view(undefined, #{}))),
+    {ok, Failing} = core(Broken, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+    ?assertMatch({ok, #{error := #{kind := server_error}}}, vpndetection_middleware:evaluate(Failing, view(undefined, #{}))),
+    {ok, Private} = core(Capped, #{ip_selector => fixed(<<"10.0.0.7">>), block_condition => #{is_vpn => true},
+                                   on_warn => fun(_) -> ok end}),
+    ?assertMatch({ok, #{blocked := false}}, vpndetection_middleware:evaluate(Private, view(undefined, #{}))),
+    ?assertEqual([], logged()),
+
+    %% A core of its own has its own minute.
+    {ok, Other} = core(Capped, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+    {ok, _} = vpndetection_middleware:evaluate(Other, view(undefined, #{})),
+    ?assertMatch([{error, _}], logged()),
+
+    %% The first core logged a minute ago, as far as it can tell.
+    Last = atomics:get(maps:get(capped_logged, Core), 1),
+    Minute = maps:get(<<"atMostPerSeconds">>, maps:get(<<"log">>, maps:get(<<"expect">>, corpus(<<"capped">>)))) * 1000,
+    atomics:put(maps:get(capped_logged, Core), 1, Last - (Minute - 1000)),
+    {ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{})),
+    ?assertEqual([], logged()),
+    atomics:put(maps:get(capped_logged, Core), 1, Last - Minute),
+    {ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{})),
+    ?assertMatch([{error, _}], logged()),
+    logger:remove_handler(Handler),
+    [vpndetection_stub:stop(S) || S <- [Capped, Full, Broken]].
+
+capped_body() ->
+    maps:get(<<"body">>, corpus(<<"capped">>)).
+
+log_to_self() ->
+    Id = list_to_atom("vpndetection_capped_" ++ integer_to_list(erlang:unique_integer([positive]))),
+    ok = logger:add_handler(Id, vpndetection_log_handler, #{level => all, config => #{pid => self()}}),
+    Id.
+
+%% What was logged since the last read, in order, as `{Level, Line}'.
+logged() ->
+    receive
+        {logged, Level, Line} -> [{Level, Line} | logged()]
+    after 0 ->
+        []
+    end.
+
+atom(Name) -> binary_to_atom(Name).
 
 serving(Body, Options) ->
     Stub = vpndetection_stub:start(

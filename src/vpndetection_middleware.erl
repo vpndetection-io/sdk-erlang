@@ -20,6 +20,13 @@
 -define(DEFAULT_TIMEOUT_MS, 2500).
 -define(DEFAULT_RETRIES, 0).
 
+%% A capped lookup is logged at most this often per core, however many requests
+%% are capped, so a site past its allowance hears of it without a log line per hit.
+-define(CAPPED_LOG_MS, 60000).
+-define(CAPPED_MESSAGE,
+        <<"vpndetection: quota_exceeded: the organization's lookups with every field are used; "
+          "this answer has the basics, so requests pass unclassified unless fail_closed refuses them">>).
+
 %% The most crawler agents one address is looked up with while it is remembered:
 %% its first agent's hour, whatever follows. At most `?AGENT_ADDRESSES' addresses
 %% are remembered, least recently used first.
@@ -66,9 +73,11 @@
     blocked := boolean(),
     %% The address that was classified, as the selector resolved it.
     ip := binary() | undefined,
-    %% The answer, or `undefined' when the lookup failed.
+    %% The answer, or `undefined' when the lookup failed, a capped one included.
     result := vpndetection_result:result() | undefined,
-    %% Why the lookup failed, or `undefined' when it succeeded.
+    %% Why the lookup failed, or `undefined' when it succeeded. A capped answer's
+    %% `quota_exceeded' arrives without its `result': nothing of the answer is
+    %% attached to the request.
     error := vpndetection_error:error() | undefined
 }.
 
@@ -83,7 +92,10 @@
     agents := vpndetection_cache:cache() | undefined,
     on_missing_field := warn | error | ignore,
     on_warn := fun((binary()) -> any()),
-    warned := reference()
+    warned := reference(),
+    %% When a capped lookup was last logged, in milliseconds since the VM started
+    %% plus one; 0 before the first.
+    capped_logged := atomics:atomics_ref()
 }.
 
 %% @doc Build a core, refusing a condition that constrains nothing and an
@@ -148,7 +160,8 @@ build(Options) ->
                 agents => agents(AllowBots),
                 on_missing_field => maps:get(on_missing_field, Options, warn),
                 on_warn => OnWarn,
-                warned => make_ref()
+                warned => make_ref(),
+                capped_logged => atomics:new(1, [])
             }}
     end.
 
@@ -208,7 +221,10 @@ crawler_pattern() ->
 %% @doc Classify one request.
 %%
 %% A failed LOOKUP is not an error here: it lands on the `error' key and the
-%% request is let through. What CAN fail is a misconfiguration - a condition
+%% request is let through, a capped answer's `quota_exceeded' (the basics, with
+%% `cap_reached' true) among them: nothing is attached, no condition is
+%% evaluated, `fail_closed' refuses it as it refuses any failed lookup, and it is
+%% logged at error level, naming `quota_exceeded', at most once a minute per core. What CAN fail is a misconfiguration - a condition
 %% naming a member the plan does not serve, or `allow_bots' sending an agent
 %% that is answered no verdict, with `on_missing_field' set to `error'.
 -spec evaluate(core(), vpndetection_selectors:view()) ->
@@ -287,13 +303,37 @@ classify(Core, Ip, Claim) ->
                 blocked => maps:get(fail_closed, Core),
                 ip => Ip,
                 result => undefined,
-                error => Error
+                error => failed(Core, Error)
             }};
         {ok, Result} ->
             case report_verdict(Core, Claim, Result) of
                 {error, _} = Error -> Error;
                 ok -> decide(Core, Ip, Claim, Result)
             end
+    end.
+
+%% A capped answer is a failed lookup that carried an answer: the answer goes no
+%% further than the log line, so nothing of it rides on the request.
+failed(Core, #{kind := quota_exceeded, result := _} = Error) ->
+    log_capped(Core),
+    maps:remove(result, Error);
+failed(_Core, Error) ->
+    Error.
+
+%% The first capped lookup logs, and the next one a minute later. `compare_exchange'
+%% lets one of several requests arriving together win the slot.
+log_capped(#{capped_logged := Logged}) ->
+    Now = erlang:convert_time_unit(erlang:monotonic_time() - erlang:system_info(start_time),
+                                   native, millisecond) + 1,
+    Last = atomics:get(Logged, 1),
+    case Last =:= 0 orelse Now - Last >= ?CAPPED_LOG_MS of
+        true ->
+            case atomics:compare_exchange(Logged, 1, Last, Now) of
+                ok -> logger:error(?CAPPED_MESSAGE);
+                _ -> ok
+            end;
+        false ->
+            ok
     end.
 
 decide(#{condition := undefined}, Ip, _Claim, Result) ->
@@ -315,9 +355,8 @@ verified({agent, _}, #{user_agent := #{verdict := <<"verified">>}}) -> true;
 verified(past, #{bot := #{verified := true}}) -> true;
 verified(_Claim, _Result) -> false.
 
-%% An agent was sent and a served answer carries no verdict: a keyless client, or
-%% a free key past its day's full answers, is never answered one, so nothing is
-%% let through.
+%% An agent was sent and a served answer carries no verdict: a keyless client is
+%% never answered one, so nothing is let through.
 %% A bogon is answered locally, with none.
 report_verdict(_Core, {agent, _}, #{user_agent := _}) ->
     ok;
@@ -326,8 +365,7 @@ report_verdict(_Core, {agent, _}, #{is_bogon := true}) ->
 report_verdict(Core, {agent, _}, _Result) ->
     report(Core, [<<"user_agent">>],
            <<"allow_bots sent the request's user agent, and the answer carries no user_agent verdict, "
-             "so no crawler is let through: a keyless client, or a free key past its day's full answers, is never "
-             "answered one">>);
+             "so no crawler is let through: a keyless client is never answered one">>);
 report_verdict(_Core, _Claim, _Result) ->
     ok.
 

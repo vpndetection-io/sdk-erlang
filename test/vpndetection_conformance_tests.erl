@@ -97,8 +97,13 @@ lookup_preserves_absent_versus_false_test_() ->
 assert_shape(#{<<"body">> := Body, <<"status">> := Status, <<"expect">> := Expect}) ->
     Ip = maps:get(<<"ip">>, Body),
     Stub = vpndetection_stub:start(#{Ip => #{status => Status, body => Body}}),
-    Client = vpndetection:new(#{http => vpndetection_stub:http(Stub)}),
-    {ok, Result} = vpndetection:lookup(Client, Ip),
+    Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), retries => 3}),
+    %% A capped answer raises, and the error carries the answer, which is what the
+    %% rest of the case reads; every other answer is returned.
+    Result = case maps:find(<<"raises">>, Expect) of
+        {ok, Raises} -> assert_raises(Raises, Stub, Client, Ip, Body);
+        error -> {ok, Answer} = vpndetection:lookup(Client, Ip), Answer
+    end,
 
     ?assertEqual(maps:get(<<"ip">>, Expect), maps:get(ip, Result)),
     ?assertEqual(maps:get(<<"isBogon">>, Expect), maps:get(is_bogon, Result)),
@@ -113,40 +118,52 @@ assert_shape(#{<<"body">> := Body, <<"status">> := Status, <<"expect">> := Expec
     %% Every key is read, so an expectation the corpus adds cannot pass here
     %% unasserted.
     ?assertEqual([], maps:keys(Expect) -- [<<"ip">>, <<"isBogon">>, <<"present">>, <<"absent">>,
-                                           <<"emptyPresent">> | ?LOOKUP_MEMBERS]),
+                                           <<"emptyPresent">>, <<"raises">>, <<"heldAbsent">>
+                                           | ?LOOKUP_MEMBERS]),
     [assert_detail(Obj, Expect, Result) || Obj <- ?LOOKUP_MEMBERS],
+    [assert_held_absent(Held, Result) || Held <- maps:get(<<"heldAbsent">>, Expect, [])],
     vpndetection:close(Client),
     vpndetection_stub:stop(Stub).
 
-%% A member the wire left out is absent from the result map. `is_vpn' is the one
-%% exception, held at its non-optional type: it reads `false', and `raw' still shows
-%% the answer did not carry it, so it stays among the members the wire left out.
-assert_left_out(<<"is_vpn">>, Result) ->
-    ?assertEqual({<<"is_vpn">>, {ok, false}}, {<<"is_vpn">>, maps:find(is_vpn, Result)}),
-    ?assertEqual({<<"is_vpn">>, false}, {<<"is_vpn">>, maps:is_key(<<"is_vpn">>, maps:get(raw, Result))});
+%% The call answers the error the case names, with the answer as its `result',
+%% typed as the call's own answer, and answers it again from the cache without
+%% a request: never retried, however many retries the client has.
+assert_raises(Raises, Stub, Client, Ip, Body) ->
+    ?assertEqual([<<"kind">>, <<"retryable">>, <<"status">>], lists:sort(maps:keys(Raises))),
+    {error, Error} = vpndetection:lookup(Client, Ip),
+    ?assertEqual(atom(maps:get(<<"kind">>, Raises)), maps:get(kind, Error)),
+    ?assertEqual(maps:get(<<"retryable">>, Raises), maps:get(retryable, Error)),
+    ?assertEqual(maps:get(<<"status">>, Raises), maps:get(status, Error)),
+    ?assertEqual(<<"the organization's lookups with every field are used; this answer has the basics">>,
+                 maps:get(message, Error)),
+    #{result := Result} = Error,
+    ?assertEqual(Body, maps:get(raw, Result)),
+    ?assertMatch(#{ip := Ip, cap_reached := true, is_bogon := false}, Result),
+    ?assertEqual({error, Error}, vpndetection:lookup(Client, Ip)),
+    ?assertEqual(1, vpndetection_stub:calls(Stub)),
+    Result.
+
+%% A member the wire left out is absent from the result map, `is_vpn' and the
+%% AS's `type' too, and `raw' agrees that the answer did not carry it.
 assert_left_out(K, Result) ->
     ?assertEqual({K, error}, {K, maps:find(atom(K), Result)}).
+
+%% A held member is the language's absence on a basics answer: never `false' or
+%% `<<>>' standing for "not in this answer".
+assert_held_absent(<<"is_vpn">> = Held, Result) ->
+    ?assertEqual({Held, error}, {Held, maps:find(is_vpn, Result)}),
+    ?assertEqual({Held, false}, {Held, maps:is_key(<<"is_vpn">>, maps:get(raw, Result))});
+assert_held_absent(<<"asn.type">> = Held, Result) ->
+    ?assertEqual({Held, error}, {Held, maps:find(type, maps:get(asn, Result))}),
+    ?assertEqual({Held, false}, {Held, maps:is_key(<<"type">>, maps:get(<<"asn">>, maps:get(raw, Result)))}).
 
 %% A member the case names: a detail object key for key, a list such as `web'
 %% row for row, and a value such as `hostname' as it is.
 assert_detail(Obj, Expect, Result) ->
     case maps:find(Obj, Expect) of
-        {ok, Want} ->
-            assert_member(Obj, held(Obj, Want, Result), maps:get(atom(Obj), Result, missing));
-        error ->
-            ok
+        {ok, Want} -> assert_member(Obj, Want, maps:get(atom(Obj), Result, missing));
+        error -> ok
     end.
-
-%% The AS's `type' keeps its non-optional public type, so an answer that does not
-%% serve it reads `<<>>' there, and `raw' still shows it unsent. The expectation
-%% for that read is the corpus's served AS plus that one empty member.
-held(<<"asn">>, #{<<"type">> := _} = Want, _Result) ->
-    Want;
-held(<<"asn">>, Want, Result) ->
-    ?assertNot(maps:is_key(<<"type">>, maps:get(<<"asn">>, maps:get(raw, Result)))),
-    Want#{<<"type">> => <<>>};
-held(_Obj, Want, _Result) ->
-    Want.
 
 assert_member(Obj, Want, Got) when is_map(Want) ->
     ?assertEqual({Obj, true}, {Obj, is_map(Got)}),
@@ -307,6 +324,70 @@ an_entry_error_is_classified_by_its_status_test() ->
     ?assertEqual(maps:get(<<"httpRequests">>, Expect), vpndetection_stub:calls(Stub)),
     vpndetection:close(Client),
     vpndetection_stub:stop(Stub).
+
+%% An entry answered with `cap_reached' true is that entry's `quota_exceeded', not
+%% retried, carrying the entry's answer, and the other entries still answer.
+a_capped_entry_is_that_entrys_error_test() ->
+    Name = <<"a-capped-entry-is-that-entrys-error">>,
+    #{<<"served">> := Served, <<"expect">> := Expect} = Case = case_of(<<"batch">>, Name),
+    ?assertEqual([<<"errorKeys">>, <<"errorKinds">>, <<"errorResultIp">>, <<"errorRetryable">>,
+                  <<"errorStatus">>, <<"httpRequests">>, <<"keys">>], lists:sort(maps:keys(Expect))),
+    Stub = served_stub(Served),
+    Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), retries => 3}),
+    Got = vpndetection:lookup_batch(Client, maps:get(<<"input">>, Case)),
+
+    ?assertEqual(lists:sort(maps:get(<<"keys">>, Expect)), lists:sort(maps:keys(Got))),
+    ErrorKeys = maps:get(<<"errorKeys">>, Expect),
+    [begin
+         {error, Error} = maps:get(K, Got),
+         ?assertEqual({K, atom(maps:get(K, maps:get(<<"errorKinds">>, Expect)))}, {K, maps:get(kind, Error)}),
+         ?assertEqual({K, maps:get(K, maps:get(<<"errorRetryable">>, Expect))}, {K, maps:get(retryable, Error)}),
+         ?assertEqual({K, maps:get(K, maps:get(<<"errorStatus">>, Expect))}, {K, maps:get(status, Error)}),
+         ?assertEqual({K, maps:get(K, maps:get(<<"errorResultIp">>, Expect))},
+                      {K, maps:get(ip, maps:get(result, Error))}),
+         ?assertEqual({K, maps:get(K, Served)}, {K, maps:get(raw, maps:get(result, Error))})
+     end || K <- ErrorKeys],
+    [?assertMatch({K, {ok, #{cap_reached := false}}}, {K, maps:get(K, Got)})
+     || K <- maps:get(<<"keys">>, Expect), not lists:member(K, ErrorKeys)],
+    ?assertEqual(maps:get(<<"httpRequests">>, Expect), vpndetection_stub:calls(Stub)),
+    vpndetection:close(Client),
+    vpndetection_stub:stop(Stub).
+
+%% The cache holds a capped answer a minute at most, as before, and each hit raises
+%% again with no request.
+a_capped_answer_raises_again_from_the_cache_test() ->
+    Name = <<"a-capped-answer-raises-again-from-cache">>,
+    #{<<"served">> := Served, <<"expect">> := Expect} = Case = case_of(<<"batch">>, Name),
+    ?assertEqual([<<"errorKeys">>, <<"errorKinds">>, <<"everyCallRaises">>, <<"httpRequests">>,
+                  <<"keys">>, <<"maxTtlSeconds">>], lists:sort(maps:keys(Expect))),
+    Stub = served_stub(Served),
+    Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), retries => 3}),
+    Input = maps:get(<<"input">>, Case),
+    Kinds = maps:get(<<"errorKinds">>, Expect),
+    Before = erlang:monotonic_time(millisecond),
+    Calls = [vpndetection:lookup_batch(Client, Input) || _ <- lists:seq(1, maps:get(<<"repeat">>, Case))],
+    After = erlang:monotonic_time(millisecond),
+
+    ?assert(maps:get(<<"everyCallRaises">>, Expect)),
+    [begin
+         ?assertEqual(lists:sort(maps:get(<<"keys">>, Expect)), lists:sort(maps:keys(Got))),
+         [?assertMatch({K, {error, #{kind := Kind, result := #{cap_reached := true}}}},
+                       {K, maps:get(K, Got)})
+          || K <- maps:get(<<"errorKeys">>, Expect), Kind <- [atom(maps:get(K, Kinds))]]
+     end || Got <- Calls],
+    ?assertEqual(maps:get(<<"httpRequests">>, Expect), vpndetection_stub:calls(Stub)),
+    #{cache := #{entries := Entries}} = Client,
+    MaxMs = maps:get(<<"maxTtlSeconds">>, Expect) * 1000,
+    [begin
+         [{K, _Result, ExpiresAt, _Seq}] = ets:lookup(Entries, K),
+         ?assertEqual({K, true}, {K, ExpiresAt =< After + MaxMs}),
+         ?assertEqual({K, true}, {K, ExpiresAt >= Before})
+     end || K <- maps:get(<<"errorKeys">>, Expect)],
+    vpndetection:close(Client),
+    vpndetection_stub:stop(Stub).
+
+served_stub(Served) ->
+    vpndetection_stub:start(maps:map(fun(_Ip, Body) -> #{body => Body} end, Served)).
 
 %% Each case serves a well-formed answer carrying a value no published list
 %% holds, and the call hands it back as served. list and downloads unwrap their

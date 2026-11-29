@@ -112,8 +112,10 @@ new() ->
 %% each address's first lookups of the day without one, with `ip', `is_vpn', the
 %% Tor and relay members, `is_anycast', `hostname', `location' and `asn' (without
 %% its `type'). A free API key answers your organization's first lookups each
-%% day with every field, and the basics with no cap. The Data plan answers every
-%% field on every lookup. A batch needs a key on a paid plan. An empty or
+%% day with every field. The Data plan answers every field on every lookup, up to
+%% its quota and overage cap. Past either, an answer has the basics and
+%% `cap_reached' true, and the call answers `{error, #{kind := quota_exceeded,
+%% result := Basics}}' instead (see {@link lookup/3}). A batch needs a key on a paid plan. An empty or
 %% blank key is no key, and so are `false', which is what `os:getenv/1' answers
 %% for a variable that is not set, and `nil', Elixir's `System.get_env/1' answer
 %% for one. The key is trimmed, so one read from a file
@@ -198,6 +200,14 @@ lookup(Client, Ip) ->
 %% bogon is answered locally and never reaches the network. Everything else is
 %% served, then cached for this client alone.
 %%
+%% <b>A capped answer is an error.</b> An answer to a key whose organization has
+%% used its allowance, with `cap_reached' true and only the basics, answers
+%% `{error, Error}' with `kind' `quota_exceeded', `retryable' false, `status' 200
+%% and the answer as `result', whether it was just served or comes from the cache:
+%% the cache holds it for a minute at most, and each hit answers the error again.
+%% It is never retried, and no option turns it off; match on it to carry on with
+%% the basics. A bogon and an answer to no key never carry the flag.
+%%
 %% `Options' overrides the client's `retries' and `timeout_ms' for this call
 %% alone. `timeout_ms' bounds each attempt, so a retried call can take longer in
 %% total.
@@ -218,7 +228,7 @@ lookup(Client, Ip, Options) ->
         Addr = vpndetection_bogon:unmapped(address(Ip)),
         case vpndetection_bogon:is_bogon(Addr) of
             true -> {ok, vpndetection_result:bogon(Addr)};
-            false -> served(Client, Addr, agent(Options), Options)
+            false -> raised(served(Client, Addr, agent(Options), Options))
         end
     end).
 
@@ -237,7 +247,7 @@ my_ip(Client) ->
 %% Deliberately NOT cached. The cache is keyed by address, and which address this
 %% is IS the question: a machine that moves between networks would otherwise be
 %% told where it used to be. `user_agent' in `Options' is sent as {@link lookup/3}
-%% sends it.
+%% sends it, and an answer with `cap_reached' true is the same `quota_exceeded'.
 -spec my_ip(client(), lookup_options()) ->
     {ok, vpndetection_result:result()} | {error, vpndetection_error:error()}.
 my_ip(Client, Options) ->
@@ -245,7 +255,7 @@ my_ip(Client, Options) ->
         Retries = maps:get(retries, Options, maps:get(retries, Client)),
         Query = agent_query(agent(Options)),
         case vpndetection_http:get_json(bound(Client, Options), <<"/myip">>, Query, Retries, ?LOOKUP) of
-            {ok, Body} -> {ok, vpndetection_result:from_wire(Body)};
+            {ok, Body} -> raised({ok, vpndetection_result:from_wire(Body)});
             {error, Error} -> {error, Error}
         end
     end).
@@ -292,7 +302,8 @@ lookup_batch(Client, Ips) ->
 %% `concurrency' chunks in flight. Keyed by address rather than positional, so
 %% duplicates in the input collapse to a single entry and the caller never has
 %% to line two lists up. An address that fails carries its `{error, Error}' as
-%% its value, so one bad entry cannot lose the rest of the answers: the API
+%% its value, an entry with `cap_reached' true its `quota_exceeded' (see
+%% {@link lookup/3}), so one bad entry cannot lose the rest of the answers: the API
 %% reports a per-entry failure with the status the single lookup would have
 %% answered, and a chunk that fails as a whole marks every address in it. The
 %% batch endpoint needs a paid plan: without a key every address in a request of
@@ -325,7 +336,7 @@ lookup_batch(Client, Ips, Options) ->
             maps:from_list([{Ip, {error, Error}} || Ip <- Asked]);
         {Concurrency, ok} when is_integer(Concurrency), Concurrency >= 1 ->
             Answers = batch(Client, Unique, agents(Options), Options, Concurrency),
-            maps:from_list([{Ip, maps:get(vpndetection_bogon:unmapped(Ip), Answers)} || Ip <- Asked]);
+            maps:from_list([{Ip, raised(maps:get(vpndetection_bogon:unmapped(Ip), Answers))} || Ip <- Asked]);
         %% A dispatcher that may run nothing waits for ever, so this is the
         %% caller's mistake to hear about at once.
         {Refused, ok} ->
@@ -722,6 +733,15 @@ io_error(Path, Reason) ->
 
 message(Path, Reason) ->
     iolist_to_binary([Path, ": ", file:format_error(Reason)]).
+
+%% An answer with `cap_reached' true is the call's `quota_exceeded', fresh or from
+%% the cache, with the answer as its `result'. Raised here, once the answer has
+%% come back, so the cache and the board keep holding the answer itself and a
+%% transport that retries never sees it.
+raised({ok, #{cap_reached := true} = Result}) ->
+    {error, vpndetection_error:capped(Result)};
+raised(Answer) ->
+    Answer.
 
 %% Without a cache nothing is shared, since every lookup is then served.
 served(#{cache := undefined} = Client, Addr, Agent, Options) ->

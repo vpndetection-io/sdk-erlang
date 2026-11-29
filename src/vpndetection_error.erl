@@ -1,7 +1,7 @@
 %% @doc Why a request failed, and whether trying it again could ever help.
 -module(vpndetection_error).
 
--export([from_response/3, from_entry/2, from_transport/1, from_oauth/4, local_expiry/0]).
+-export([from_response/3, from_entry/2, from_transport/1, from_oauth/4, local_expiry/0, capped/1]).
 
 -export_type([kind/0, error/0]).
 
@@ -10,6 +10,8 @@
 %% `Retry-After'; retrying works. A spent quota carries no such header and
 %% retrying will not help until the window rolls over or the limit is raised.
 %% The header is the only thing that distinguishes them.
+%% `quota_exceeded' is also what an answer carrying `cap_reached' true raises, with
+%% status 200 and the answer as `result' (see `capped/1').
 %% `io' is the one kind the API never causes: it is a local filesystem failure
 %% while a download is being written, which is the caller's disk rather than our
 %% service, and so is never worth retrying against the API.
@@ -27,11 +29,15 @@
     message := binary(),
     retryable := boolean(),
     status => 100..599,
+    %% On a capped answer's `quota_exceeded' alone: the answer, with the basics.
+    result => vpndetection_result:result(),
     retry_after => non_neg_integer(),
     error_code => binary(),
     error_description => binary()
 }.
 
+-define(CAPPED_MESSAGE,
+        <<"the organization's lookups with every field are used; this answer has the basics">>).
 -define(DAYS, [<<"Mon">>, <<"Tue">>, <<"Wed">>, <<"Thu">>, <<"Fri">>, <<"Sat">>, <<"Sun">>]).
 -define(WEEKDAYS, [<<"Monday">>, <<"Tuesday">>, <<"Wednesday">>, <<"Thursday">>, <<"Friday">>,
                    <<"Saturday">>, <<"Sunday">>]).
@@ -72,6 +78,15 @@ from_oauth(Status, Headers, Code, Description) ->
 local_expiry() ->
     #{kind => bad_request, retryable => false, message => <<"expired_token">>,
       error_code => <<"expired_token">>}.
+
+%% @doc The error for an answer carrying `cap_reached' true: its organization's
+%% lookups with every field are used, so the answer has the basics. `quota_exceeded',
+%% never retryable, status 200, with the answer itself as `result' so a catch still
+%% has the basics. It names no figure and no plan.
+-spec capped(vpndetection_result:result()) -> error().
+capped(Result) ->
+    #{kind => quota_exceeded, message => ?CAPPED_MESSAGE, retryable => false, status => 200,
+      result => Result}.
 
 %% @doc Classify a failure that never produced a response at all.
 -spec from_transport(term()) -> error().

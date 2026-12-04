@@ -47,8 +47,7 @@
 %% chunks of this size.
 -define(BATCH_MAX, 1000).
 %% What a lookup answer must be, whatever the plan: `ip' always, and every other
-%% member typed wherever it is present, `is_vpn' among them, which an answer with
-%% only the basics leaves out.
+%% member typed wherever it is present, `is_vpn' among them.
 -define(LOOKUP, {whole, lookup_shape()}).
 
 -opaque client() :: #{
@@ -108,19 +107,18 @@ new() ->
 
 %% @doc Build a client.
 %%
-%% `api_key' is optional, since lookups need no key to try: the free plan answers
-%% each address's first lookups of the day without one, with `ip', `is_vpn', the
-%% Tor and relay members, `is_anycast', `hostname', `location' and `asn' (without
-%% its `type'). A free API key answers your organization's first lookups each
-%% day with every field. The Data plan answers every field on every lookup, up to
-%% its quota and overage cap. Past either, an answer has the basics and
-%% `cap_reached' true, and the call answers `{error, #{kind := quota_exceeded,
-%% result := Basics}}' instead (see {@link lookup/3}). A batch needs a key on a paid plan. An empty or
-%% blank key is no key, and so are `false', which is what `os:getenv/1' answers
-%% for a variable that is not set, and `nil', Elixir's `System.get_env/1' answer
-%% for one. The key is trimmed, so one read from a file
-%% with its newline works; one still holding a control character raises
-%% `{badarg, {api_key, control_character}}', naming the cause and not the key.
+%% `api_key' is your API key: create a free one in the console at
+%% https://app.vpndetection.io. A free key answers the core answer on its
+%% organization's quota: `ip', `is_bogon', `is_vpn', the Tor and relay members,
+%% `is_anycast', `hostname', `location' to the country and `asn' without its
+%% `type'. Past the quota each lookup answers `{error, #{kind := quota_exceeded}}'
+%% until the quota resets (see {@link lookup/3}). The Data plan answers every
+%% field. A batch needs a key on a paid plan. An empty or blank key is read as
+%% unset, and so are `false', which is what `os:getenv/1' answers for a variable
+%% that is not set, and `nil', Elixir's `System.get_env/1' answer for one. The key
+%% is trimmed, so one read from a file with its newline works; one still holding a
+%% control character raises `{badarg, {api_key, control_character}}', naming the
+%% cause and not the key.
 %%
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
@@ -200,21 +198,20 @@ lookup(Client, Ip) ->
 %% bogon is answered locally and never reaches the network. Everything else is
 %% served, then cached for this client alone.
 %%
-%% <b>A capped answer is an error.</b> An answer to a key whose organization has
-%% used its allowance, with `cap_reached' true and only the basics, answers
-%% `{error, Error}' with `kind' `quota_exceeded', `retryable' false, `status' 200
-%% and the answer as `result', whether it was just served or comes from the cache:
-%% the cache holds it for a minute at most, and each hit answers the error again.
-%% It is never retried, and no option turns it off; match on it to carry on with
-%% the basics. A bogon and an answer to no key never carry the flag.
+%% <b>A spent quota is an error.</b> A key past its organization's quota is refused
+%% with a 429, here `{error, #{kind := quota_exceeded}}', never retried: it lasts
+%% until the quota resets. An answer whose `cap_reached' is true is the same
+%% error with `retryable' false, `status' 200 and the answer as `result', whether
+%% it was just served or comes from the cache: the cache holds it for a minute at
+%% most, and each hit answers the error again. No option turns it off; match on it
+%% to carry on. A bogon never carries the flag.
 %%
 %% `Options' overrides the client's `retries' and `timeout_ms' for this call
 %% alone. `timeout_ms' bounds each attempt, so a retried call can take longer in
 %% total.
 %%
 %% `user_agent' in `Options' sends the `User-Agent' of the request you are
-%% deciding on. With every field (a paid plan, or a free key's full answers) the
-%% answer then carries `user_agent': the agent it names, its kind, and whether
+%% deciding on. With every field (the Data plan) the answer then carries `user_agent': the agent it names, its kind, and whether
 %% this address bears it out (`verdict' is `verified', `spoofed', `unverifiable'
 %% or `not_bot'). An empty agent is none, and one past 1024 characters is sent
 %% whole, since the API cuts it there and answers. The answer is cached apart
@@ -239,8 +236,8 @@ my_ip(Client) ->
 
 %% @doc Classify the address this client is calling from.
 %%
-%% The same answer {@link lookup/2} would give for that address, at the same cost
-%% against your allowance. The address is the one our edge observed, so a call
+%% The same answer {@link lookup/2} would give for that address, counted the same
+%% against your quota. The address is the one our edge observed, so a call
 %% made through a proxy or a VPN reports the exit it left through - usually the
 %% point of asking.
 %%
@@ -270,14 +267,12 @@ my_entitlement(Client) ->
 %% {@link my_ip/1} and means something quite different: one is which address you
 %% are calling FROM, the other is what the key you are calling WITH may spend.
 %%
-%% Unlike a lookup there is no useful unauthenticated answer, so a client built
-%% without an API key gets an unauthorized error rather than a partial one.
+%% It needs an API key: without one the call is an `unauthorized' error.
 %%
-%% Usage counts against the ALLOWANCE WINDOW - on a paid plan the anniversary
-%% of the subscription, not the calendar month and not the billing period, and
-%% on the free plan the UTC day's lookups answered with every field - and it is
-%% the same number a lookup is gated on. `hard_limit' is `null' when we never
-%% stop serving, which is not the same as a limit of zero.
+%% Usage counts against the organization's quota, from `window_start' to
+%% `window_end', and it is the same number a lookup is gated on. `hard_limit' is
+%% where answers stop (on the free plan, the quota); `null' means never, the
+%% normal state of a paid plan with no overage cap, which is not the same as zero.
 %%
 %% Deliberately NOT cached: the whole point is what has been spent, and a cached
 %% answer is a wrong one within seconds of the next request.
@@ -302,20 +297,19 @@ lookup_batch(Client, Ips) ->
 %% `concurrency' chunks in flight. Keyed by address rather than positional, so
 %% duplicates in the input collapse to a single entry and the caller never has
 %% to line two lists up. An address that fails carries its `{error, Error}' as
-%% its value, an entry with `cap_reached' true its `quota_exceeded' (see
+%% its value, an address the quota did not cover its `quota_exceeded' (see
 %% {@link lookup/3}), so one bad entry cannot lose the rest of the answers: the API
 %% reports a per-entry failure with the status the single lookup would have
 %% answered, and a chunk that fails as a whole marks every address in it. The
-%% batch endpoint needs a paid plan: without a key every address in a request of
-%% two or more carries an `unauthorized' error, and a free-plan key's request of
-%% two or more a `bad_request' (HTTP 402). A request of one address is answered
-%% as its lookup would be.
+%% batch endpoint needs a paid plan: a free-plan key's request of two or more is a
+%% `bad_request' (HTTP 402). A request of one address is answered as its lookup
+%% would be.
 %% Erlang maps have no insertion order, so the result is a set of keys rather
 %% than a sequence. An address given as a tuple is keyed by its text.
 %%
 %% `concurrency', `retries' and `timeout_ms' are overridable here, per call, so
-%% one large batch does not need a second client built to widen it. There is no
-%% cap on how many addresses one call takes; chunking them is this function's job.
+%% one large batch does not need a second client built to widen it. One call takes
+%% any number of addresses; chunking them is this function's job.
 %%
 %% `user_agents' maps an address, written as it is in `Ips', to the `User-Agent'
 %% to send with it, as {@link lookup/3}'s `user_agent' per address. A chunk
@@ -509,9 +503,8 @@ oauth_metadata(Client) ->
 
 %% @doc The authorization server's discovery document.
 %%
-%% Every `oauth_*' call sends NO credential, whatever the client was built with,
-%% and works the same on a client built without a key. `timeout_ms' in `Options'
-%% bounds each attempt of this call alone.
+%% Every `oauth_*' call sends NO credential, whatever the client was built with.
+%% `timeout_ms' in `Options' bounds each attempt of this call alone.
 -spec oauth_metadata(client(), oauth_options()) ->
     {ok, vpndetection_oauth:metadata()} | {error, vpndetection_error:error()}.
 oauth_metadata(Client, Options) ->
@@ -734,7 +727,7 @@ io_error(Path, Reason) ->
 message(Path, Reason) ->
     iolist_to_binary([Path, ": ", file:format_error(Reason)]).
 
-%% An answer with `cap_reached' true is the call's `quota_exceeded', fresh or from
+%% An answer whose `cap_reached' is true is the call's `quota_exceeded', fresh or from
 %% the cache, with the answer as its `result'. Raised here, once the answer has
 %% come back, so the cache and the board keep holding the answer itself and a
 %% transport that retries never sees it.

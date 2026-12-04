@@ -8,8 +8,8 @@
 %% `rate_limited' and `quota_exceeded' both arrive as HTTP 429 and are NOT the
 %% same thing. A rate limit is the API protecting itself and carries
 %% `Retry-After'; retrying works. A spent quota carries no such header and
-%% retrying will not help until the window rolls over or the limit is raised.
-%% The header is the only thing that distinguishes them.
+%% retrying will not help until the quota resets (or, for a paid key's overage
+%% cap, until it is raised). The header is the only thing that distinguishes them.
 %% `quota_exceeded' is also what an answer carrying `cap_reached' true raises, with
 %% status 200 and the answer as `result' (see `capped/1').
 %% `io' is the one kind the API never causes: it is a local filesystem failure
@@ -29,7 +29,7 @@
     message := binary(),
     retryable := boolean(),
     status => 100..599,
-    %% On a capped answer's `quota_exceeded' alone: the answer, with the basics.
+    %% On a capped answer's `quota_exceeded' alone: the answer itself.
     result => vpndetection_result:result(),
     retry_after => non_neg_integer(),
     error_code => binary(),
@@ -52,7 +52,7 @@ from_response(Status, Headers, Body) ->
 
 %% @doc A per-entry failure inside a successful batch: the status the single
 %% lookup would have answered, and its message, with no headers at all - so a
-%% 429 here is a spent allowance, which is the only kind the API puts in an
+%% 429 here is a spent quota, which is the only kind the API puts in an
 %% entry.
 -spec from_entry(100..599, binary()) -> error().
 from_entry(Status, Message) when is_integer(Status), is_binary(Message) ->
@@ -79,10 +79,9 @@ local_expiry() ->
     #{kind => bad_request, retryable => false, message => <<"expired_token">>,
       error_code => <<"expired_token">>}.
 
-%% @doc The error for an answer carrying `cap_reached' true: its organization's
-%% lookups with every field are used, so the answer has the basics. `quota_exceeded',
-%% never retryable, status 200, with the answer itself as `result' so a catch still
-%% has the basics. It names no figure and no plan.
+%% @doc The error for an answer carrying `cap_reached' true, if one ever comes.
+%% `quota_exceeded', never retryable, status 200, with the answer itself as
+%% `result' so a catch still has it. It names no figure and no plan.
 -spec capped(vpndetection_result:result()) -> error().
 capped(Result) ->
     #{kind => quota_exceeded, message => ?CAPPED_MESSAGE, retryable => false, status => 200,
@@ -106,7 +105,7 @@ from_transport(Reason) ->
     #{kind => network, message => iolist_to_binary(io_lib:format("~p", [Reason])), retryable => true}.
 
 classify(429, undefined, Message) ->
-    %% No Retry-After means an allowance is spent. Nothing else in the response
+    %% No Retry-After means a quota is spent. Nothing else in the response
     %% separates that from a transient rate limit.
     #{kind => quota_exceeded, message => Message, retryable => false, status => 429};
 classify(429, Seconds, Message) ->

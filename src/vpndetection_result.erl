@@ -10,10 +10,10 @@
 %% false, as does an empty `web' list. A populated one always carries every one
 %% of its keys.
 %%
-%% `is_vpn' and the AS's `type' are absent from an answer that has only the basics,
-%% as every other member a plan does not serve is, so a basics answer never reads
-%% `false' or `<<>>' for them. Such an answer, with `cap_reached' true, is the
-%% error the lookup raises, `quota_exceeded', carrying it as `result'.
+%% `is_vpn' and the AS's `type' are absent from an answer that leaves them out, as
+%% every other member a plan does not serve is, so such an answer never reads
+%% `false' or `<<>>' for them. An answer with `cap_reached' true, if one ever
+%% comes, is the error the lookup raises, `quota_exceeded', carrying it as `result'.
 -module(vpndetection_result).
 
 -export([from_wire/1, bogon/1]).
@@ -27,7 +27,7 @@
     ip := binary(),
     is_bogon := boolean(),
     raw := map(),
-    %% Absent from an answer with only the basics.
+    %% Absent from an answer that leaves it out.
     is_vpn => boolean(),
     is_hosting => boolean(),
     is_relay => boolean(),
@@ -74,15 +74,13 @@
     %% The reverse DNS (PTR) name, an empty binary where the address has none.
     hostname => binary(),
     abuse => abuse(),
-    %% What the API made of the user agent the lookup sent, with every field (a
-    %% paid plan, or a free key's full answers). Absent when no agent was sent, and on
-%% a bogon.
+    %% What the API made of the user agent the lookup sent, with every field (the
+    %% Data plan). Absent when no agent was sent, and on a bogon.
     user_agent => user_agent(),
-    %% On every answer to a key, and no other: false while the answer has every
-    %% field, true once its organization's allowance is used (a free key's full
-    %% answers for the UTC day, a paid key's quota or overage cap) and the answer
-    %% has the basics, with no `is_vpn' and no AS `type'. A true one is never
-    %% returned as `{ok, Result}': it is the `result' of the `quota_exceeded' error.
+    %% On every answer to a key: `false', since a key past its organization's quota
+    %% is refused with a 429 rather than answered. A true one, if one ever comes,
+    %% is never returned as `{ok, Result}': it is the `result' of the
+    %% `quota_exceeded' error.
     cap_reached => boolean()
 }.
 
@@ -144,7 +142,7 @@
     verified_by => binary()
 }.
 
-%% Where the address is, on every answer, with or without a key: every key
+%% Where the address is, on every answer: every key
 %% present, an empty binary where nothing is known. A paid plan adds the finer
 %% keys, empty or 0 where nothing is known.
 -type location() :: #{
@@ -170,10 +168,10 @@
     last_changed => binary()
 }.
 
-%% The AS announcing the address, on every answer, with or without a key: `asn'
+%% The AS announcing the address, on every answer: `asn'
 %% is 0 and the rest empty where no announcement covers it. `type', the kind of
-%% network the AS runs, is a paid plan's and a free key's full answers': absent
-%% from an answer that does not serve it.
+%% network the AS runs, is the Data plan's: absent from an answer that does not
+%% serve it.
 -type asn() :: #{
     asn := non_neg_integer(),
     name := binary(),

@@ -32,7 +32,7 @@
 -type outcome() :: answer() | retry.
 
 -define(FLIGHT_TAG, '$vpndetection_flight').
-%% The longest a capped answer, the basics once an allowance is used, is held.
+%% The longest an answer whose `cap_reached' is true is held.
 -define(REDUCED_TTL_MS, 60000).
 
 -record(state, {entries :: ets:table(), order :: ets:table(), max :: pos_integer(),
@@ -307,10 +307,11 @@ store(State, Ip, Result, ExpiresAt) ->
     evict(State),
     State#state{seq = Seq}.
 
-%% A capped answer, the basics once an organization's allowance is used, can change
-%% as soon as its day, plan or cap does, so it stays a minute at most rather than
-%% the TTL. It is still cached, and each hit raises `quota_exceeded' again, or a
-%% busy process would send every repeat of an address to the API.
+%% A capped answer, one whose `cap_reached' is true, can change as soon as the
+%% organization's quota resets or its plan or overage cap does, so it stays a
+%% minute at most rather than the TTL. It is still cached, and each hit raises
+%% `quota_exceeded' again, or a busy process would send every repeat of an address
+%% to the API.
 life_ms(#{cap_reached := true}, TtlMs) -> min(TtlMs, ?REDUCED_TTL_MS);
 life_ms(_Result, TtlMs) -> TtlMs.
 

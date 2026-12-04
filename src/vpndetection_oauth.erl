@@ -1,10 +1,9 @@
 %% @doc The OAuth device and authorization code flows behind the `oauth_*'
 %% functions on `vpndetection'.
 %%
-%% No request made here carries the API key the client was built with, and a
-%% client built without one works exactly the same. Every answer is a map whose
-%% keys come from a fixed allowlist of atoms; members the server adds later are
-%% dropped rather than minted.
+%% No request made here carries the API key the client was built with. Every
+%% answer is a map whose keys come from a fixed allowlist of atoms; members the
+%% server adds later are dropped rather than minted.
 -module(vpndetection_oauth).
 
 -export([metadata/2, device_authorization/4, exchange_device_code/4,

@@ -50,8 +50,8 @@ matches(Condition, Result) ->
 %% naming one can never match and the block would silently never fire. An empty
 %% detail object is a real answer, meaning the flag above it is false, so nothing
 %% inside one is reported: `vpn' present but `#{}' is not a plan gap. Inside a
-%% populated object a member the answer left out is one: the AS's `type' is a paid
-%% plan's, so `#{asn => #{type => <<"hosting">>}}' on a keyless answer is reported
+%% populated object a member the answer left out is one: the AS's `type' is the Data
+%% plan's, so `#{asn => #{type => <<"hosting">>}}' on a free key's answer is reported
 %% as `asn.type' and never matches.
 %%
 %% A bogon's answer reports nothing missing: it is synthesized in the widest

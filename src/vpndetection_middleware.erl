@@ -21,11 +21,11 @@
 -define(DEFAULT_RETRIES, 0).
 
 %% A capped lookup is logged at most this often per core, however many requests
-%% are capped, so a site past its allowance hears of it without a log line per hit.
+%% are capped, so a site past its quota hears of it without a log line per hit.
 -define(CAPPED_LOG_MS, 60000).
 -define(CAPPED_MESSAGE,
-        <<"vpndetection: quota_exceeded: the organization's lookups with every field are used; "
-          "this answer has the basics, so requests pass unclassified unless fail_closed refuses them">>).
+        <<"vpndetection: quota_exceeded: this organization's quota is spent, so requests "
+          "pass unclassified unless fail_closed refuses them">>).
 
 %% The most crawler agents one address is looked up with while it is remembered:
 %% its first agent's hour, whatever follows. At most `?AGENT_ADDRESSES' addresses
@@ -221,8 +221,8 @@ crawler_pattern() ->
 %% @doc Classify one request.
 %%
 %% A failed LOOKUP is not an error here: it lands on the `error' key and the
-%% request is let through, a capped answer's `quota_exceeded' (the basics, with
-%% `cap_reached' true) among them: nothing is attached, no condition is
+%% request is let through, a capped answer's `quota_exceeded' (with `cap_reached'
+%% true, if one ever comes) among them: nothing is attached, no condition is
 %% evaluated, `fail_closed' refuses it as it refuses any failed lookup, and it is
 %% logged at error level, naming `quota_exceeded', at most once a minute per core. What CAN fail is a misconfiguration - a condition
 %% naming a member the plan does not serve, or `allow_bots' sending an agent
@@ -355,8 +355,8 @@ verified({agent, _}, #{user_agent := #{verdict := <<"verified">>}}) -> true;
 verified(past, #{bot := #{verified := true}}) -> true;
 verified(_Claim, _Result) -> false.
 
-%% An agent was sent and a served answer carries no verdict: a keyless client is
-%% never answered one, so nothing is let through.
+%% An agent was sent and a served answer carries no verdict: only the Data plan's
+%% answer carries one, so nothing is let through.
 %% A bogon is answered locally, with none.
 report_verdict(_Core, {agent, _}, #{user_agent := _}) ->
     ok;
@@ -365,7 +365,7 @@ report_verdict(_Core, {agent, _}, #{is_bogon := true}) ->
 report_verdict(Core, {agent, _}, _Result) ->
     report(Core, [<<"user_agent">>],
            <<"allow_bots sent the request's user agent, and the answer carries no user_agent verdict, "
-             "so no crawler is let through: a keyless client is never answered one">>);
+             "so no crawler is let through: only the Data plan's answer carries one">>);
 report_verdict(_Core, _Claim, _Result) ->
     ok.
 
@@ -451,17 +451,17 @@ warn(Core, Message) ->
     end.
 
 %% `false' is what `os:getenv/1' answers for a variable that is not set, so a core
-%% built from one runs with no key: said once, here, because every lookup then
-%% answers none of the flags a key adds.
+%% built from one has no key: said once, here, because every lookup then goes out
+%% without one.
 unset_key(#{client := _}, _OnWarn) ->
     ok;
 unset_key(#{api_key := false}, OnWarn) ->
-    _ = OnWarn(<<"api_key is false, which os:getenv/1 answers for an unset variable, so every lookup "
-                 "goes out with no key, without the hosting, CDN and proxy flags">>),
+    _ = OnWarn(<<"api_key is false, which os:getenv/1 answers for an unset variable, so no API key "
+                 "is set: create a free one at https://app.vpndetection.io">>),
     ok;
 unset_key(#{api_key := nil}, OnWarn) ->
     _ = OnWarn(<<"api_key is nil, which Elixir's System.get_env/1 answers for an unset variable, so "
-                 "every lookup goes out with no key, without the hosting, CDN and proxy flags">>),
+                 "no API key is set: create a free one at https://app.vpndetection.io">>),
     ok;
 unset_key(_Options, _OnWarn) ->
     ok.

@@ -18,19 +18,19 @@ Requires Erlang/OTP 27 or newer. There are no runtime dependencies: everything t
 
 ## Usage
 
-**Lookups need no API key to try.** The free plan answers each address's first lookups of the day without one: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status. A free API key answers your organization's first lookups each day with every field. The Data plan answers every field on every lookup, up to its quota and overage cap. `is_bot` and the AS's `type` are in the full answers. Past a free key's day or a paid key's allowance an answer has only the basics and `cap_reached` true, and the call answers `{error, #{kind := quota_exceeded}}` carrying it, so the lookup never reads as a full answer by accident: see [A capped answer](#a-capped-answer).
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup answers `{error, #{kind := quota_exceeded}}` until the quota resets ([below](#a-spent-quota)). The Data plan answers every field, `is_bot` and the AS's `type` among them, at the volume you need ([pricing](https://vpndetection.io/pricing)).
 
 ```erlang
-Client = vpndetection:new(),
+Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
 
 case vpndetection:lookup(Client, <<"45.83.91.1">>) of
     {ok, Result} ->
         maps:get(is_vpn, Result),                        % true
         maps:get(country, maps:get(location, Result)),   % the ISO 3166 country code
         maps:get(name, maps:get(asn, Result));           % who runs the announcing network
-    {error, #{kind := quota_exceeded, result := Basics}} ->
-        %% The allowance is used up: the answer has only the basics, and no is_vpn.
-        maps:get(is_relay, Basics);
+    {error, #{kind := quota_exceeded}} ->
+        %% The quota is spent: every lookup answers this until it resets.
+        quota_spent;
     {error, Error} ->
         maps:get(message, Error)
 end.
@@ -38,25 +38,23 @@ end.
 
 Every call answers `{ok, Term}` or `{error, Error}`. A client holds a cache, which is a process, so build one somewhere long lived and call `vpndetection:close(Client)` when you are finished with it.
 
-### With an API key
+### On the Data plan
 
-The Data plan answers every field: `is_bot` (whether an automated client, such as a search engine's crawler, uses the address), the AS's `type` (isp, hosting, education, government or business), `is_hosting`, `is_cdn` and the four proxy flags as well, the carrier and satellite flags, the five service flags (SSH, SMTP, web, DNS resolver and BitTorrent), city-level `location`, the `company` and the `abuse` contact, the `bot` detail (whose bot uses the address, what it does and whether its operator vouches for the address), the `user_agent` verdict on a user agent you send with the lookup, and the provider (its ID and its name), confidence and last-seen detail behind each flag. Its quotas differ only in how many lookups they include. Create a key in the [console](https://app.vpndetection.io), then pass it in:
+The Data plan answers every field: `is_bot` (whether an automated client, such as a search engine's crawler, uses the address), the AS's `type` (isp, hosting, education, government or business), `is_hosting`, `is_cdn` and the four proxy flags as well, the carrier and satellite flags, the five service flags (SSH, SMTP, web, DNS resolver and BitTorrent), city-level `location`, the `company` and the `abuse` contact, the `bot` detail (whose bot uses the address, what it does and whether its operator vouches for the address), the `user_agent` verdict on a user agent you send with the lookup, and the provider (its ID and its name), confidence and last-seen detail behind each flag. Its quotas differ only in how many lookups they include, and a lookup answers `quota_exceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([a spent quota](#a-spent-quota)):
 
 ```erlang
-Client = vpndetection:new(#{api_key => <<"your-api-key">>}),
-
 {ok, Result} = vpndetection:lookup(Client, <<"45.83.91.1">>),
 maps:get(is_vpn, Result).                        % true
-maps:get(is_hosting, Result).                    % true, on a paid plan
-maps:get(provider, maps:get(vpn, Result)).       % <<"nordvpn">>, on a paid plan
-maps:get(is_bot, Result).                        % whether a bot such as a crawler uses it, on a paid plan
+maps:get(is_hosting, Result).                    % true, on the Data plan
+maps:get(provider, maps:get(vpn, Result)).       % <<"nordvpn">>, on the Data plan
+maps:get(is_bot, Result).                        % whether a bot such as a crawler uses it, on the Data plan
 ```
 
 A detail map that is present but empty (`#{}`) means the flag above it is false. A populated one always carries every one of its keys.
 
 ### The user agent of the request you are deciding on
 
-Pass the `User-Agent` of the request you are deciding on, and with every field (a paid plan, or a free key's full answers) the answer carries `user_agent`: the agent it names, what kind of client it says it is, and whether this address bears it out. A crawler claiming to be Googlebot from an address Google does not vouch for comes back `spoofed`:
+Pass the `User-Agent` of the request you are deciding on, and with every field (the Data plan) the answer carries `user_agent`: the agent it names, what kind of client it says it is, and whether this address bears it out. A crawler claiming to be Googlebot from an address Google does not vouch for comes back `spoofed`:
 
 ```erlang
 {ok, Result} = vpndetection:lookup(Client, <<"66.249.66.1">>,
@@ -66,7 +64,7 @@ Pass the `User-Agent` of the request you are deciding on, and with every field (
 %% Verdict = <<"verified">> | <<"spoofed">> | <<"unverifiable">> | <<"not_bot">>
 ```
 
-`verified` means the agent's operator vouches for this address, `spoofed` that it does not (or the address posed as the bot before), `unverifiable` that the agent is a bot nothing can confirm, and `not_bot` that it is a browser, an app or a script. `user_agent` is absent when no agent was sent, on a lookup with no key, on a free key's basics, and on a private or reserved address, which is still answered locally. An empty agent is none, and one longer than 1024 characters is sent whole; the API reads its first 1024. An answer with an agent is cached apart from the address's plain answer and from another agent's. `my_ip/2` takes `user_agent` too, and `lookup_batch/3` takes `user_agents`, below.
+`verified` means the agent's operator vouches for this address, `spoofed` that it does not (or the address posed as the bot before), `unverifiable` that the agent is a bot nothing can confirm, and `not_bot` that it is a browser, an app or a script. `user_agent` is absent when no agent was sent, on a free key, and on a private or reserved address, which is still answered locally. An empty agent is none, and one longer than 1024 characters is sent whole; the API reads its first 1024. An answer with an agent is cached apart from the address's plain answer and from another agent's. `my_ip/2` takes `user_agent` too, and `lookup_batch/3` takes `user_agents`, below.
 
 ### Your own address
 
@@ -75,7 +73,7 @@ Pass the `User-Agent` of the request you are deciding on, and with every field (
 maps:get(ip, Result).   % the address we saw this call come from
 ```
 
-Same answer `lookup` would give for that address, and the same cost against your allowance. It is deliberately not cached: which address you are is the whole question, and a machine that moves between networks would otherwise be told where it used to be.
+Same answer `lookup` would give for that address, and counted the same against your quota. It is deliberately not cached: which address you are is the whole question, and a machine that moves between networks would otherwise be told where it used to be.
 
 ### Your plan and usage
 
@@ -86,10 +84,10 @@ Usage = maps:get(<<"usage">>, Entitlement),
 maps:get(<<"name">>, Plan).        % <<"Data">>, what to show
 maps:get(<<"key">>, Plan).         % <<"data_4">>, what to compare against
 maps:get(<<"requests">>, Usage).   % 580
-maps:get(<<"window_end">>, Usage). % when the allowance resets
+maps:get(<<"window_end">>, Usage). % when the quota resets
 ```
 
-Usage counts against the anniversary of your subscription on a paid plan, not the calendar month and not the billing period, and against the UTC day's lookups answered with every field on the free plan; it is the same number a lookup is gated on. `hard_limit` is `null` on an uncapped plan, which is not the same as zero.
+Usage counts against your organization's quota, from `window_start` to `window_end`: the same number a lookup is gated on. `hard_limit` is where answers stop (on the free plan, the quota); `null` means never, the normal state of a paid plan with no overage cap, which is not the same as zero.
 
 Show the plan's `name` and compare against its `key`: a plan's name can change, and its key never does. A value the API adds later to a plan's `tier`, a database's `standing` or `license_type`, a format or a download's `outcome` comes back as the binary it served, so check for the values you know rather than assuming the list is complete.
 
@@ -108,7 +106,7 @@ maps:foreach(fun
 end, Results).
 ```
 
-Results are keyed by address, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own. Erlang maps carry no order, so iterate your own list when order matters.
+Results are keyed by address, so duplicates in your list collapse into a single entry and one address failing never loses the rest: it carries its error as its value, with the status the API would have given that address on its own. An address the API refuses with a `429` for a spent quota is that address's `quota_exceeded` error, never retried, and the rest of the batch is answered; if an answer ever carries `cap_reached` true, that address's error carries it as `result` ([below](#a-spent-quota)). Erlang maps carry no order, so iterate your own list when order matters.
 
 How many chunks are in flight at once, how many times a failed chunk is retried, and how long each chunk's request may take are configurable per call:
 
@@ -128,7 +126,7 @@ Results = vpndetection:lookup_batch(Client, [<<"66.249.66.1">>, <<"8.8.8.8">>],
 Answers are cached by default, so repeat lookups of the same address are free:
 
 ```erlang
-Client = vpndetection:new(),
+Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
 
 {ok, Result} = vpndetection:lookup(Client, <<"45.83.91.1">>),
 maps:get(is_vpn, Result).    % true, API request
@@ -140,8 +138,9 @@ maps:get(is_vpn, Result2).   % true, no API request, result was cached
 You can change the default cache variables (max size, TTL, etc) on initialization, or even disable it:
 
 ```erlang
-Client = vpndetection:new(#{cache => #{max => 50000, ttl_ms => 6 * 60 * 60 * 1000}}),
-ClientNoCache = vpndetection:new(#{cache => false}).
+Key = os:getenv("VPNDETECTION_API_KEY"),
+Client = vpndetection:new(#{api_key => Key, cache => #{max => 50000, ttl_ms => 6 * 60 * 60 * 1000}}),
+ClientNoCache = vpndetection:new(#{api_key => Key, cache => false}).
 ```
 
 The cache belongs to one client and is never shared, because two clients holding different keys are on different plans and so entitled to different fields. It is owned by a process linked to whoever called `new/1`, so a client built inside a short-lived process loses its cache when that process ends. `vpndetection:close(Client)` releases it; a client built with `cache => false` starts no process at all and needs no closing.
@@ -171,18 +170,18 @@ It is also callable on its own, if you want it without a client:
 vpndetection:is_bogon(<<"10.0.0.1">>).   % true
 ```
 
-### A capped answer
+### A spent quota
 
-A key past its organization's allowance (a free key's full lookups for the UTC day, a paid key's quota with overage off, or its overage cap) is still answered, with the basics and `cap_reached` true. That answer raises: the lookup answers `{error, Error}` with `kind` `quota_exceeded`, `retryable` false and `status` 200, and the answer as `result`, so a catch still has the basics:
+A key past its organization's quota is refused with a `429` that carries no `Retry-After`, which is the error `quota_exceeded` with `retryable` false, from `lookup`, `my_ip` and each entry of a batch. It lasts until the quota resets, so it is never retried, and no option turns that off. A paid key with overage off, or past its overage cap, is refused the same way, until the quota resets or the quota or overage cap is raised in Billing:
 
 ```erlang
 case vpndetection:lookup(Client, <<"45.83.91.1">>) of
     {ok, Result} -> maps:get(is_vpn, Result);
-    {error, #{kind := quota_exceeded, result := Basics}} -> maps:get(is_tor, Basics)
+    {error, #{kind := quota_exceeded} = Error} -> maps:get(message, Error)
 end.
 ```
 
-It is never retried, and no option turns it off. It covers `lookup`, `my_ip` with a key and each entry of a batch, whether the answer is fresh or from the cache: the cache holds a capped answer for a minute at most, and each hit raises again. A batch entry's value is that error, as a failing address's is. A private address and an answer to no key never carry the flag. When the day rolls over, or the quota or overage cap is raised in Billing, the next answer is a full one again. The middleware treats it as a failed lookup: the request is let through with nothing attached unless `fail_closed` is set, and the middleware logs it at error level, naming `quota_exceeded`, at most once a minute.
+If an answer ever carries `cap_reached` true, the library raises it too, so a lookup never reads as a full answer by accident: the lookup answers `{error, Error}` with `kind` `quota_exceeded`, `retryable` false and `status` 200, and the answer as `result`. That holds whether the answer is fresh or from the cache, which holds one for a minute at most, and each hit raises again; a batch entry's value is that error, as a failing address's is. A private address never carries the flag. The middleware treats a spent quota as a failed lookup: the request is let through with nothing attached unless `fail_closed` is set, and an answer carrying `cap_reached` true is logged at error level, naming `quota_exceeded`, at most once a minute.
 
 ### Errors
 
@@ -201,12 +200,12 @@ end.
 
 `kind` is one of `bad_request`, `unauthorized`, `forbidden`, `rate_limited`, `quota_exceeded`, `server_error` or `network`. `status` carries the HTTP status where there was one.
 
-Note that `rate_limited` and `quota_exceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; but a spent quota needs your allowance raised or the window to roll over. The library retries rate limits for you, but not if your quota is exceeded. A lookup with no key past its address's lookups for the day is a spent quota too: it is sent once and comes back `quota_exceeded` with the API's message, and a free API key answers past it. A capped answer, status 200, is the other `quota_exceeded`, and carries its `result`.
+Note that `rate_limited` and `quota_exceeded` both arrive as HTTP 429 and are not the same thing. A rate limit is when the API faces extreme traffic bursts and so retrying later works; a spent quota carries no `Retry-After` and lasts until the quota resets (or, for a paid key's overage cap, until it is raised). The library retries rate limits for you, but not a spent quota: it is sent once and comes back `quota_exceeded` with the API's message. An answer carrying `cap_reached` true, status 200, would be the other `quota_exceeded`, and carries its `result`.
 
 ### Timeouts and retries
 
 ```erlang
-Client = vpndetection:new(#{retries => 4, timeout_ms => 30000}),
+Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY"), retries => 4, timeout_ms => 30000}),
 
 {ok, Result} = vpndetection:lookup(Client, <<"45.83.91.1">>, #{retries => 0, timeout_ms => 2000}).
 ```
@@ -247,7 +246,7 @@ From 3.11.0, `database_download_url/4`, `database_download/5` and `database_down
 A program running on a person's own machine can let them sign in with their browser and pick one of their API keys, instead of asking them to paste one.
 
 ```erlang
-Client = vpndetection:new(),
+Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
 ClientId = <<"your-client-id">>,
 {ok, Device} = vpndetection:oauth_device_authorization(Client, ClientId,
     #{scope => <<"account.read apikeys.read apikeys.reveal">>}),
@@ -266,7 +265,7 @@ A refusal answers `{error, #{error_code := <<"access_denied">>}}` and a code tha
 An app that can take a browser redirect signs the person in there instead, with a PKCE pair made for that one sign-in.
 
 ```erlang
-Client = vpndetection:new(),
+Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
 ClientId = <<"your-client-id">>,
 RedirectUri = <<"http://127.0.0.1:8765/callback">>,
 #{verifier := Verifier, challenge := Challenge} = vpndetection:oauth_create_pkce(),
@@ -284,7 +283,7 @@ Check that `state` came back as you sent it before you exchange `code`, which wo
 An app with no client ID, and no client metadata document to use as one, registers itself, then signs in with the `client_id` it gets back as the client ID for `oauth_authorization_url` and `oauth_exchange_authorization_code`:
 
 ```erlang
-Client = vpndetection:new(),
+Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
 {ok, Registration} = vpndetection:oauth_register(Client, [<<"http://127.0.0.1:8765/callback">>],
                                                  #{client_name => <<"Your App">>}).
 ```
@@ -293,13 +292,13 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-The free plan's basics leave out `is_bot`, `is_hosting`, `is_cdn`, the four proxy flags, the carrier, satellite and service flags, `company`, `abuse` and `bot`, and of the detail behind each flag they answer only Tor's and relay's. Fields your plan does not include are simply not in the result map. Absent means "not in your plan"; a present `false` means "we checked, and no". That holds for `is_vpn` and the AS's `type` too, which an answer with only the basics (a capped one) leaves out and a keyless answer leaves the `type` out of: a result never reads `false` or `<<>>` for them. `cap_reached` is on every answer to a key, `false` while it has every field.
+A free key's answers leave out `is_bot`, `is_hosting`, `is_cdn`, the four proxy flags, the carrier, satellite and service flags, `company`, `abuse` and `bot`, and of the detail behind each flag they answer only Tor's and relay's. Fields your plan does not include are simply not in the result map. Absent means "not in your plan"; a present `false` means "we checked, and no". That holds for `is_vpn` and the AS's `type` too: where an answer leaves either out, a result never reads `false` or `<<>>` for it, and a missing `is_vpn` is unknown, never clean. `cap_reached` is `false` on every answer: a key past its organization's quota is refused with a `429` rather than answered, and the member stays for the clients that read it.
 
 ```erlang
 maps:get(is_hosting, Result, false).   % when you only want the flag
-maps:is_key(is_hosting, Result).       % false on the free plan: not in your plan
-maps:find(is_vpn, Basics).             % error: a capped answer has no is_vpn, so there is nothing to read
-maps:find(type, maps:get(asn, Result)). % error: the AS's type is not in this answer
+maps:is_key(is_hosting, Result).       % false on a free key: not in your plan
+maps:find(is_vpn, Result).             % error if an answer ever lacks it: unknown, never clean
+maps:find(type, maps:get(asn, Result)). % error on a free key: the AS's type is not in this answer
 ```
 
 ## Other Libraries

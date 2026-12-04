@@ -17,9 +17,11 @@
 %% whichever observable rung sits below it: the first paid tier serves strictly
 %% more than no key; every paid plan answers the same fields, so a higher paid
 %% tier only keeps what the one under it serves. The free rung's key is on the
-%% free plan: its answer has every field while its organization's lookups of the
-%% UTC day answer every field, and the basics after, so it promises nothing and
-%% is never the rung a later one is compared against.
+%% free plan: it answers the core answer on its organization's quota and no paid
+%% field, so it promises nothing and is never the rung a later one is compared
+%% against. A free key whose organization has spent its quota is refused with a
+%% 429 until the quota resets, which says nothing of the shape of an answer, so
+%% that rung is passed over as an unset key's is.
 %%
 %% Field COUNTS are deliberately absent. Pinning "starter answers seven fields"
 %% turns a pricing change into a red SDK build; the relation between the tiers is
@@ -75,8 +77,20 @@ skip_reason(#{secret := Secret, tier := Tier} = Rung) ->
             lists:flatten(io_lib:format("~s is not set, so the ~s tier cannot be exercised",
                                         [Secret, Tier]));
         _ ->
-            undefined
+            case spent(Rung) of
+                true ->
+                    lists:flatten(io_lib:format("the ~s tier's organization has spent its quota, so it "
+                                                "is refused until the quota resets", [Tier]));
+                false ->
+                    undefined
+            end
     end.
+
+%% Only the free plan's key can be refused for it: no other rung may be.
+spent(#{tier := <<"free">>} = Rung) ->
+    maps:get(spent, staging_fixtures:answer(Rung), false);
+spent(_Rung) ->
+    false.
 
 %% @doc The ladder needs two rungs to say anything. The unauthenticated one is
 %% always there, so this only fires when no tier secret at all is configured.

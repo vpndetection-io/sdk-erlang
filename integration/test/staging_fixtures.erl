@@ -91,19 +91,22 @@ answer(#{tier := Tier} = Rung) ->
 
 fetch(#{tier := Tier} = Rung) ->
     {Client, Recorder} = client(Rung),
-    {Capped, Result} = case vpndetection:lookup(Client, ?PROBE) of
-        {ok, Answer} ->
-            {false, Answer};
-        %% A free key past its organization's day answers the basics and raises. Staging's
-        %% key may be past its day, so the free rung takes either; no other rung may be
-        %% capped, so a paid key's raise is a failure here.
-        {error, #{kind := quota_exceeded, status := 200, result := Basics}} when Tier =:= <<"free">> ->
-            {true, Basics}
-    end,
-    ?assertEqual({Tier, Capped}, {Tier, maps:get(cap_reached, Result, false)}),
+    Lookup = vpndetection:lookup(Client, ?PROBE),
     Carried = staging_recorder:carried_key(Recorder),
     vpndetection:close(Client),
     staging_recorder:stop(Recorder),
+    case Lookup of
+        {ok, Result} ->
+            served(Rung, Result, Carried);
+        %% A free key's organization may have spent its quota: a 429 without
+        %% Retry-After, until it resets. No other rung may be refused, so a paid
+        %% key's raise is a failure here.
+        {error, #{kind := quota_exceeded, status := 429, retryable := false}} when Tier =:= <<"free">> ->
+            #{rung => Rung, spent => true}
+    end.
+
+served(#{tier := Tier} = Rung, Result, Carried) ->
+    ?assertEqual({Tier, false}, {Tier, maps:get(cap_reached, Result, false)}),
     %% Checked here rather than in one test, so no comparison anywhere can be
     %% made against a tier that silently ran unauthenticated: an empty or unsent
     %% key answers the keyless shape, which satisfies every containment check
@@ -112,8 +115,7 @@ fetch(#{tier := Tier} = Rung) ->
         undefined -> ok;
         _ -> ?assert(Carried, binary_to_list(<<Tier/binary, ": the key never reached the wire">>))
     end,
-    #{rung => Rung, result => Result, raw => maps:get(raw, Result), carried_key => Carried,
-      capped => Capped}.
+    #{rung => Rung, result => Result, raw => maps:get(raw, Result), carried_key => Carried}.
 
 %% @doc Drop the memoized answers. Only for a suite that has to look twice.
 forget() ->
@@ -146,9 +148,8 @@ assert_shape(Tier, Result, Raw) ->
     end,
     assert_paid_members(Tier, Result, Raw).
 
-%% `is_vpn' is on every answer but a capped one, which says so with `cap_reached' true
-%% (and the lookup raised it). Off the wire it is absent from the result, never
-%% `false', which would say "not a VPN" about an address the answer says nothing of.
+%% Off the wire `is_vpn' is absent from the result, never `false', which would say "not
+%% a VPN" about an address the answer says nothing of.
 assert_is_vpn(Tier, Result, Raw) ->
     Capped = maps:get(<<"cap_reached">>, Raw, false),
     ?assert(is_boolean(Capped), binary_to_list(<<Tier/binary, ": cap_reached must be a real boolean">>)),
@@ -157,13 +158,10 @@ assert_is_vpn(Tier, Result, Raw) ->
             ?assert(is_boolean(Served), binary_to_list(<<Tier/binary, ": is_vpn must be a real boolean">>)),
             ?assertEqual({Tier, {ok, Served}}, {Tier, maps:find(is_vpn, Result)});
         error ->
-            ?assertEqual({Tier, true}, {Tier, Capped},
-                         binary_to_list(<<Tier/binary, ": is_vpn is on every answer but a capped one's">>)),
             ?assertEqual({Tier, error}, {Tier, maps:find(is_vpn, Result)})
     end.
 
-%% `is_bot' and the AS's `type' are in the full answers, a paid plan's and a free
-%% key's within its organization's lookups of the day: each may be on the wire or
+%% `is_bot' and the AS's `type' are the Data plan's: each may be on the wire or
 %% off it, and a served one is the right type and reads as served. An AS without
 %% `type' has none in the result either.
 assert_paid_members(Tier, Result, Raw) ->

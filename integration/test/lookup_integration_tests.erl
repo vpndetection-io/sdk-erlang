@@ -3,9 +3,7 @@
 %% Nothing here pins a field COUNT. The tiers are asserted as a RELATION, each
 %% one serving a superset of the tier below it, so a pricing change stays a
 %% pricing change instead of arriving as a red SDK build. What a served answer
-%% must satisfy on every tier: `ip' always, and `is_vpn' unless the answer is a capped
-%% one (`cap_reached' true, which the call raises as `quota_exceeded' with the answer
-%% as `result'); a present flag is a real boolean; a field a higher tier serves is
+%% must satisfy on every tier: `ip' always; a present flag is a real boolean; a field a higher tier serves is
 %% ABSENT on a lower one rather than false; a populated detail object carries its
 %% documented keys; an empty one means its flag is false.
 -module(lookup_integration_tests).
@@ -56,9 +54,7 @@ ladder() ->
             undefined ->
                 ok;
             #{rung := #{tier := BelowTier}} ->
-                %% A free key's basics have no `is_vpn', which the rung below it,
-                %% a lookup with no key, serves: so it is no drop.
-                BelowKeys = tier_keys(Below) -- capped_gap(Rung, Fixture),
+                BelowKeys = tier_keys(Below),
                 [?assert(lists:member(Key, Keys),
                          binary_to_list(<<(maps:get(tier, Rung))/binary, " drops ", Key/binary,
                                           ", which ", BelowTier/binary, " serves">>))
@@ -84,28 +80,18 @@ ladder() ->
 tier_keys(Fixture) ->
     staging_fixtures:wire_keys(Fixture).
 
-%% What the free rung's answer lacks that the one below serves, when the
-%% organization's full answers for the day are spent: `is_vpn'. Nothing is lacking
-%% while they last, and no other rung is ever short of the one below it.
-capped_gap(#{tier := <<"free">>}, #{capped := true}) ->
-    [<<"is_vpn">>];
-capped_gap(_Rung, _Fixture) ->
-    [].
-
-a_free_plan_keys_answer_is_the_full_one_or_a_raised_quota_exceeded_with_the_basics_test_() ->
+a_free_plan_keys_answer_is_the_core_answer_with_no_paid_field_test_() ->
     {timeout, 60, fun() -> when_free(fun free_answer/0) end}.
 
 free_answer() ->
-    #{raw := Raw, capped := Capped} = staging_fixtures:answer(staging_tiers:free()),
-    Flag = maps:get(<<"cap_reached">>, Raw, missing),
-    ?assert(is_boolean(Flag), "a free-plan key answers cap_reached"),
-    %% Every field while the organization's lookups of the UTC day answer every
-    %% field, and the basics after, which the call raised as `quota_exceeded' with
-    %% the answer as its `result': which half a run sees depends on the day's count,
-    %% and `cap_reached' says which. The basics have no `is_vpn'.
-    ?assertEqual(Capped, Flag),
-    ?assertEqual(not Capped, maps:is_key(<<"is_hosting">>, Raw)),
-    ?assertEqual(not Capped, maps:is_key(<<"is_vpn">>, Raw)).
+    #{raw := Raw} = staging_fixtures:answer(staging_tiers:free()),
+    ?assertEqual(false, maps:get(<<"cap_reached">>, Raw, missing)),
+    ?assert(is_boolean(maps:get(<<"is_vpn">>, Raw, missing)), "a free-plan key answers is_vpn"),
+    %% No paid field, ever: each is absent, never false.
+    [?assertEqual({Field, false}, {Field, maps:is_key(Field, Raw)})
+     || Field <- [<<"is_hosting">>, <<"is_cdn">>, <<"is_bot">>, <<"is_resproxy">>, <<"company">>,
+                  <<"abuse">>]],
+    ?assertEqual(error, maps:find(<<"type">>, maps:get(<<"asn">>, Raw))).
 
 a_free_plan_keys_batch_of_two_is_refused_as_a_bad_request_once_test_() ->
     {timeout, 120, fun() -> when_free(fun free_batch_of_two/0) end}.
@@ -133,15 +119,11 @@ free_batch_of_one() ->
 
     Got = vpndetection:lookup_batch(Client, [Probe]),
 
-    %% The full answer with `cap_reached' false, or, past the day's full answers, that
-    %% entry's `quota_exceeded' with the basics as its `result', which has no `is_vpn'.
-    {Capped, #{raw := Raw} = Answer} = case maps:get(Probe, Got) of
-        {ok, Full} -> {false, Full};
-        {error, #{kind := quota_exceeded, status := 200, retryable := false, result := Basics}} -> {true, Basics}
-    end,
-    ?assertEqual(Capped, maps:get(<<"cap_reached">>, Raw, missing)),
-    ?assertEqual(not Capped, maps:is_key(<<"is_vpn">>, Raw)),
-    ?assertEqual(not Capped, maps:is_key(is_vpn, Answer)),
+    %% The core answer, with `cap_reached' false.
+    {ok, #{raw := Raw} = Answer} = maps:get(Probe, Got),
+    ?assertEqual(false, maps:get(<<"cap_reached">>, Raw, missing)),
+    ?assert(maps:is_key(<<"is_vpn">>, Raw)),
+    ?assert(maps:is_key(is_vpn, Answer)),
     vpndetection:close(Client),
     staging_recorder:stop(Recorder).
 

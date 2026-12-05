@@ -40,7 +40,7 @@ Every call answers `{ok, Term}` or `{error, Error}`. A client holds a cache, whi
 
 ### On the Data plan
 
-The Data plan answers every field: `is_bot` (whether an automated client, such as a search engine's crawler, uses the address), the AS's `type` (isp, hosting, education, government or business), `is_hosting`, `is_cdn` and the four proxy flags as well, the carrier and satellite flags, the five service flags (SSH, SMTP, web, DNS resolver and BitTorrent), city-level `location`, the `company` and the `abuse` contact, the `bot` detail (whose bot uses the address, what it does and whether its operator vouches for the address), the `user_agent` verdict on a user agent you send with the lookup, and the provider (its ID and its name), confidence and last-seen detail behind each flag. Its quotas differ only in how many lookups they include, and a lookup answers `quota_exceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([a spent quota](#a-spent-quota)):
+The Data plan answers every field: `is_bot` (whether an automated client, such as a search engine's crawler, uses the address), the AS's `type` (isp, hosting, education, government or business), `is_hosting`, `is_cdn` and the five proxy flags as well (`is_ispproxy`, an ISP proxy, is a proxy server in a datacenter, on address space an internet service provider registers or announces, with its `ispproxy` detail), the carrier and satellite flags, the five service flags (SSH, SMTP, web, DNS resolver and BitTorrent), city-level `location`, the `company` and the `abuse` contact, the `bot` detail (whose bot uses the address, what it does and whether its operator vouches for the address), the `user_agent` verdict on a user agent you send with the lookup, and the provider (its ID and its name), confidence and last-seen detail behind each flag. Its quotas differ only in how many lookups they include, and a lookup answers `quota_exceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([a spent quota](#a-spent-quota)):
 
 ```erlang
 {ok, Result} = vpndetection:lookup(Client, <<"45.83.91.1">>),
@@ -48,6 +48,8 @@ maps:get(is_vpn, Result).                        % true
 maps:get(is_hosting, Result).                    % true, on the Data plan
 maps:get(provider, maps:get(vpn, Result)).       % <<"nordvpn">>, on the Data plan
 maps:get(is_bot, Result).                        % whether a bot such as a crawler uses it, on the Data plan
+maps:get(is_ispproxy, Result).                   % whether it is an ISP proxy, on the Data plan
+maps:get(confidence, maps:get(ispproxy, Result)). % how sure the listing is, <<"high">>, <<"medium">> or <<"low">>, where is_ispproxy is true
 ```
 
 A detail map that is present but empty (`#{}`) means the flag above it is false. A populated one always carries every one of its keys.
@@ -181,7 +183,7 @@ case vpndetection:lookup(Client, <<"45.83.91.1">>) of
 end.
 ```
 
-If an answer ever carries `cap_reached` true, the library raises it too, so a lookup never reads as a full answer by accident: the lookup answers `{error, Error}` with `kind` `quota_exceeded`, `retryable` false and `status` 200, and the answer as `result`. That holds whether the answer is fresh or from the cache, which holds one for a minute at most, and each hit raises again; a batch entry's value is that error, as a failing address's is. A private address never carries the flag. The middleware treats a spent quota as a failed lookup: the request is let through with nothing attached unless `fail_closed` is set, and an answer carrying `cap_reached` true is logged at error level, naming `quota_exceeded`, at most once a minute.
+If an answer ever carries `cap_reached` true, the library raises it too, so a lookup never reads as a full answer by accident: the lookup answers `{error, Error}` with `kind` `quota_exceeded`, `retryable` false and `status` 200, and the answer as `result`. That holds whether the answer is fresh or from the cache, which holds one for a minute at most, and each hit raises again; a batch entry's value is that error, as a failing address's is. A private address never carries the flag. The middleware treats a spent quota as a failed lookup: the request is let through with nothing attached unless `fail_closed` is set, and a spent quota, the `429` or an answer carrying `cap_reached` true, is logged at error level, naming `quota_exceeded`, at most once a minute per middleware.
 
 ### Errors
 
@@ -292,7 +294,7 @@ Each redirect URI must be https on a public host name, or http on a loopback add
 
 ### Absent is not false
 
-A free key's answers leave out `is_bot`, `is_hosting`, `is_cdn`, the four proxy flags, the carrier, satellite and service flags, `company`, `abuse` and `bot`, and of the detail behind each flag they answer only Tor's and relay's. Fields your plan does not include are simply not in the result map. Absent means "not in your plan"; a present `false` means "we checked, and no". That holds for `is_vpn` and the AS's `type` too: where an answer leaves either out, a result never reads `false` or `<<>>` for it, and a missing `is_vpn` is unknown, never clean. `cap_reached` is `false` on every answer: a key past its organization's quota is refused with a `429` rather than answered, and the member stays for the clients that read it.
+A free key's answers leave out `is_bot`, `is_hosting`, `is_cdn`, the five proxy flags, the carrier, satellite and service flags, `company`, `abuse` and `bot`, and of the detail behind each flag they answer only Tor's and relay's. Fields your plan does not include are simply not in the result map. Absent means "not in your plan"; a present `false` means "we checked, and no". That holds for `is_vpn` and the AS's `type` too: where an answer leaves either out, a result never reads `false` or `<<>>` for it, and a missing `is_vpn` is unknown, never clean. `cap_reached` is `false` on every answer: a key past its organization's quota is refused with a `429` rather than answered, and the member stays for the clients that read it.
 
 ```erlang
 maps:get(is_hosting, Result, false).   % when you only want the flag

@@ -39,6 +39,9 @@
     is_resproxy => boolean(),
     is_dcproxy => boolean(),
     is_mobproxy => boolean(),
+    %% Whether the address is an ISP proxy: a proxy server in a datacenter, on address
+    %% space an internet service provider registers or announces. On a paid plan.
+    is_ispproxy => boolean(),
     is_pubproxy => boolean(),
     is_anycast => boolean(),
     is_carrier => boolean(),
@@ -59,6 +62,11 @@
     resproxy => detail(),
     dcproxy => detail(),
     mobproxy => detail(),
+    %% The ISP proxy's provider, the days it was listed and how sure the listing is:
+    %% `confidence' is `<<"high">>', `<<"medium">>' or `<<"low">>', or a value this
+    %% client was not built with, as served. On a paid plan; `#{}' when `is_ispproxy'
+    %% is false.
+    ispproxy => detail(),
     pubproxy => detail(),
     carrier => detail(),
     satellite => detail(),
@@ -253,6 +261,7 @@ bogon(Ip) ->
         <<"is_resproxy">> => false,
         <<"is_dcproxy">> => false,
         <<"is_mobproxy">> => false,
+        <<"is_ispproxy">> => false,
         <<"is_pubproxy">> => false,
         <<"is_anycast">> => false,
         <<"is_carrier">> => false,
@@ -271,6 +280,7 @@ bogon(Ip) ->
         <<"resproxy">> => #{},
         <<"dcproxy">> => #{},
         <<"mobproxy">> => #{},
+        <<"ispproxy">> => #{},
         <<"pubproxy">> => #{},
         <<"carrier">> => #{},
         <<"satellite">> => #{},
@@ -323,6 +333,7 @@ key(<<"is_bot">>) -> is_bot;
 key(<<"is_resproxy">>) -> is_resproxy;
 key(<<"is_dcproxy">>) -> is_dcproxy;
 key(<<"is_mobproxy">>) -> is_mobproxy;
+key(<<"is_ispproxy">>) -> is_ispproxy;
 key(<<"is_pubproxy">>) -> is_pubproxy;
 key(<<"cap_reached">>) -> cap_reached;
 key(<<"vpn">>) -> vpn;
@@ -334,6 +345,7 @@ key(<<"bot">>) -> bot;
 key(<<"resproxy">>) -> resproxy;
 key(<<"dcproxy">>) -> dcproxy;
 key(<<"mobproxy">>) -> mobproxy;
+key(<<"ispproxy">>) -> ispproxy;
 key(<<"pubproxy">>) -> pubproxy;
 key(<<"provider">>) -> provider;
 key(<<"provider_name">>) -> provider_name;

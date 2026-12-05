@@ -20,8 +20,9 @@
 -define(DEFAULT_TIMEOUT_MS, 2500).
 -define(DEFAULT_RETRIES, 0).
 
-%% A capped lookup is logged at most this often per core, however many requests
-%% are capped, so a site past its quota hears of it without a log line per hit.
+%% A spent quota, a 429 or a capped answer, is logged at most this often per core,
+%% however many requests it refuses, so a site past its quota hears of it without a
+%% log line per hit.
 -define(CAPPED_LOG_MS, 60000).
 -define(CAPPED_MESSAGE,
         <<"vpndetection: quota_exceeded: this organization's quota is spent, so requests "
@@ -221,9 +222,9 @@ crawler_pattern() ->
 %% @doc Classify one request.
 %%
 %% A failed LOOKUP is not an error here: it lands on the `error' key and the
-%% request is let through, a capped answer's `quota_exceeded' (with `cap_reached'
-%% true, if one ever comes) among them: nothing is attached, no condition is
-%% evaluated, `fail_closed' refuses it as it refuses any failed lookup, and it is
+%% request is let through, a spent quota's `quota_exceeded' (the 429, or an answer with
+%% `cap_reached' true, if one ever comes) among them: nothing is attached, no condition
+%% is evaluated, `fail_closed' refuses it as it refuses any failed lookup, and it is
 %% logged at error level, naming `quota_exceeded', at most once a minute per core. What CAN fail is a misconfiguration - a condition
 %% naming a member the plan does not serve, or `allow_bots' sending an agent
 %% that is answered no verdict, with `on_missing_field' set to `error'.
@@ -313,10 +314,14 @@ classify(Core, Ip, Claim) ->
     end.
 
 %% A capped answer is a failed lookup that carried an answer: the answer goes no
-%% further than the log line, so nothing of it rides on the request.
+%% further than the log line, so nothing of it rides on the request. A spent quota's
+%% 429 carries none and is logged the same way, once a minute for the two together.
 failed(Core, #{kind := quota_exceeded, result := _} = Error) ->
     log_capped(Core),
     maps:remove(result, Error);
+failed(Core, #{kind := quota_exceeded} = Error) ->
+    log_capped(Core),
+    Error;
 failed(_Core, Error) ->
     Error.
 

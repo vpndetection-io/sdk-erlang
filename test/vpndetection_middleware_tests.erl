@@ -501,6 +501,137 @@ a_capped_lookup_logs_at_most_once_a_minute_per_core_test() ->
     logger:remove_handler(Handler),
     [vpndetection_stub:stop(S) || S <- [Capped, Full, Broken]].
 
+%%% ------------------------------------------------------ a spent quota
+
+%% A key past its quota is refused with a 429 `quota_exceeded', with no Retry-After and no
+%% answer to carry. It fails the lookup as a capped answer does: nothing is attached, no
+%% condition is evaluated, the request is let through (`fail_closed' refuses it), and it is
+%% logged at error level, naming `quota_exceeded', at most once a minute per core.
+corpus_a_spent_quota_fails_open_and_closed_only_when_asked_test() ->
+    #{<<"status">> := Status, <<"headers">> := Headers, <<"body">> := Body, <<"condition">> := Condition,
+      <<"expect">> := Expect} = Case = corpus(<<"quotaSpent">>),
+    #{<<"failOpen">> := Open, <<"failClosed">> := Closed, <<"log">> := Log} = Expect,
+    ?assertEqual(Expect, maps:get(<<"expect">>, corpus(<<"capped">>))),
+    ?assertEqual(429, Status),
+    ?assertEqual(#{}, Headers),
+    ?assertEqual([<<"error">>], maps:keys(Body)),
+    ?assertEqual(60, maps:get(<<"atMostPerSeconds">>, Log)),
+    Stub = vpndetection_stub:start(#{?PUBLIC_IP => #{status => Status, headers => Headers, body => Body}}),
+    Handler = log_to_self(),
+    {ok, Opened} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => Condition}),
+    {ok, Found} = vpndetection_middleware:evaluate(Opened, view(undefined, #{})),
+    ?assertEqual(not maps:get(<<"passes">>, Open), maps:get(blocked, Found)),
+    ?assertEqual(maps:get(<<"attached">>, Open), maps:get(result, Found) =/= undefined),
+    ?assertMatch(#{kind := quota_exceeded, retryable := false, status := 429}, maps:get(error, Found)),
+    ?assertEqual(error, maps:find(result, maps:get(error, Found))),
+
+    {ok, Refusing} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => Condition,
+                                  fail_closed => true}),
+    {ok, Blocked} = vpndetection_middleware:evaluate(Refusing, view(undefined, #{})),
+    ?assertEqual(not maps:get(<<"passes">>, Closed), maps:get(blocked, Blocked)),
+    ?assertEqual(undefined, maps:get(result, Blocked)),
+
+    %% One line per core: each of the two has logged once, at the level the corpus names.
+    Lines = logged(),
+    ?assertEqual(2, length(Lines)),
+    [begin
+         ?assertEqual(atom(maps:get(<<"level">>, Log)), Level),
+         ?assertNotEqual(nomatch, binary:match(Line, maps:get(<<"names">>, Log)))
+     end || {Level, Line} <- Lines],
+    ?assertEqual([<<"body">>, <<"condition">>, <<"expect">>, <<"headers">>, <<"status">>, <<"why">>],
+                 lists:sort(maps:keys(Case))),
+    logger:remove_handler(Handler),
+    vpndetection_stub:stop(Stub).
+
+%% With no condition either: the lookup failed, so nothing is attached.
+a_spent_quota_attaches_nothing_with_no_condition_test() ->
+    Stub = spent_quota(),
+    Handler = log_to_self(),
+    {ok, Core} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP)}),
+    ?assertMatch({ok, #{blocked := false, ip := ?PUBLIC_IP, result := undefined,
+                        error := #{kind := quota_exceeded, status := 429}}},
+                 vpndetection_middleware:evaluate(Core, view(undefined, #{}))),
+    ?assertMatch([{error, _}], logged()),
+    logger:remove_handler(Handler),
+    vpndetection_stub:stop(Stub).
+
+%% Many requests past the quota log once in the minute, naming no figure and no plan; a minute
+%% later the next one logs again; a core of its own has its own minute.
+a_spent_quota_logs_at_most_once_a_minute_per_core_test() ->
+    Stub = spent_quota(),
+    Handler = log_to_self(),
+    {ok, Core} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+    [{ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{})) || _ <- lists:seq(1, 25)],
+    [{Level, Line}] = logged(),
+    ?assertEqual(error, Level),
+    ?assertNotEqual(nomatch, binary:match(Line, <<"quota_exceeded">>)),
+    ?assertEqual(nomatch, binary:match(Line, <<"plan">>)),
+    ?assertEqual(nomatch, re:run(Line, "[0-9]", [{capture, none}])),
+
+    {ok, Other} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+    {ok, _} = vpndetection_middleware:evaluate(Other, view(undefined, #{})),
+    ?assertMatch([{error, _}], logged()),
+
+    Last = atomics:get(maps:get(capped_logged, Core), 1),
+    Minute = maps:get(<<"atMostPerSeconds">>, maps:get(<<"log">>, maps:get(<<"expect">>, corpus(<<"quotaSpent">>)))) * 1000,
+    atomics:put(maps:get(capped_logged, Core), 1, Last - (Minute - 1000)),
+    {ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{})),
+    ?assertEqual([], logged()),
+    atomics:put(maps:get(capped_logged, Core), 1, Last - Minute),
+    {ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{})),
+    ?assertMatch([{error, _}], logged()),
+    logger:remove_handler(Handler),
+    vpndetection_stub:stop(Stub).
+
+%% The two ways a quota is spent share one minute: a capped answer and a 429 on one core are one line.
+a_capped_answer_and_a_spent_quota_share_one_minute_test() ->
+    Other = <<"45.83.91.2">>,
+    Stub = vpndetection_stub:start(#{
+        ?PUBLIC_IP => #{body => capped_body()},
+        Other => #{status => 429, body => maps:get(<<"body">>, corpus(<<"quotaSpent">>))}
+    }),
+    Handler = log_to_self(),
+    Select = fun(View) -> (maps:get(header, View))(<<"x-ip">>) end,
+    {ok, Core} = core(Stub, #{ip_selector => Select, block_condition => #{is_vpn => true}}),
+    Evaluate = fun(Ip) -> {ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{<<"x-ip">> => Ip})) end,
+    Evaluate(?PUBLIC_IP),
+    Evaluate(Other),
+    Evaluate(?PUBLIC_IP),
+    Evaluate(Other),
+    ?assertMatch([{error, _}], logged()),
+
+    {ok, Reverse} = core(Stub, #{ip_selector => Select, block_condition => #{is_vpn => true}}),
+    Again = fun(Ip) -> {ok, _} = vpndetection_middleware:evaluate(Reverse, view(undefined, #{<<"x-ip">> => Ip})) end,
+    Again(Other),
+    Again(?PUBLIC_IP),
+    ?assertMatch([{error, _}], logged()),
+    logger:remove_handler(Handler),
+    vpndetection_stub:stop(Stub).
+
+%% A failure that is no spent quota never writes the line: a 429 that carries a Retry-After
+%% is a rate limit, and the rest are a server error, a refused key and a bad request.
+a_failure_that_is_no_spent_quota_logs_nothing_test_() ->
+    Failures = [{<<"a rate limit">>, 429, #{<<"Retry-After">> => <<"30">>}, rate_limited},
+                {<<"a server error">>, 500, #{}, server_error},
+                {<<"a refused key">>, 401, #{}, unauthorized},
+                {<<"a forbidden key">>, 403, #{}, forbidden},
+                {<<"a bad request">>, 400, #{}, bad_request}],
+    [{binary_to_list(Name), fun() ->
+        Stub = vpndetection_stub:start(#{?PUBLIC_IP => #{status => Status, headers => Headers,
+                                                        body => #{<<"error">> => <<"quota_exceeded">>}}}),
+        Handler = log_to_self(),
+        {ok, Core} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
+        [?assertMatch({ok, #{error := #{kind := Kind}}}, vpndetection_middleware:evaluate(Core, view(undefined, #{})))
+         || _ <- lists:seq(1, 3)],
+        ?assertEqual([], logged()),
+        logger:remove_handler(Handler),
+        vpndetection_stub:stop(Stub)
+     end} || {Name, Status, Headers, Kind} <- Failures].
+
+spent_quota() ->
+    #{<<"body">> := Body, <<"status">> := Status, <<"headers">> := Headers} = corpus(<<"quotaSpent">>),
+    vpndetection_stub:start(#{?PUBLIC_IP => #{status => Status, headers => Headers, body => Body}}).
+
 capped_body() ->
     maps:get(<<"body">>, corpus(<<"capped">>)).
 

@@ -10,7 +10,7 @@
 %% request carries a `lookup()' and what it means is the application's decision.
 -module(vpndetection_middleware).
 
--export([new/1, evaluate/2, blocking/1, close/1]).
+-export([new/1, new/2, evaluate/2, blocking/1, close/1]).
 -export([names_crawler/1, max_agents_per_address/0]).
 
 -export_type([core/0, options/0, lookup/0]).
@@ -19,6 +19,18 @@
 %% quickly beats holding a visitor while we try again.
 -define(DEFAULT_TIMEOUT_MS, 2500).
 -define(DEFAULT_RETRIES, 0).
+
+%% Every option `new/1' reads, and so every key that does anything. Any other key
+%% is warned of, naming the nearest of these, so a name added to the reads below
+%% (`maps:get(Name, Options, ...)') is added here too, or its own users are warned
+%% against it.
+-define(OPTIONS, [client, api_key, base_url, timeout_ms, retries, ip_selector, block_condition,
+                  fail_closed, allow_bots, on_missing_field, on_warn]).
+
+%% A key is named as a misspelling of the nearest option only at this similarity
+%% (`string:jaro_similarity/2', 1.0 for the same name) or above: below it two names
+%% share letters by chance, and `fail_open' is no `fail_closed'.
+-define(SUGGEST_AT, 0.9).
 
 %% A spent quota, a 429 or a capped answer, is logged at most this often per core,
 %% however many requests it refuses, so a site past its quota hears of it without a
@@ -101,10 +113,23 @@
 
 %% @doc Build a core, refusing a condition that constrains nothing and an
 %% option no request could use: `{error, {bad_option, Name, Value, Message}}'.
+%%
+%% A key that is none of `options()' does nothing, so a misspelling such as
+%% `block_conditon' or `allow_bot' would leave a VPN visitor unblocked or a crawler
+%% blocked without a word. Each is warned of once, through `on_warn' as every
+%% other warning is, naming the key and the nearest option; the core still builds,
+%% so an application carrying a stray key keeps starting.
 -spec new(options()) -> {ok, core()} | {error, term()}.
 new(Options) ->
+    new(Options, []).
+
+%% @doc `new/1' for an adapter that reads options of its own: `Known' names them
+%% (`vpndetection_cowboy' passes `[on_blocked, skip]'), so they are no strays to
+%% warn of, and a misspelling of one is named with them as the nearest.
+-spec new(options(), [atom()]) -> {ok, core()} | {error, term()}.
+new(Options, Known) ->
     case bad_option(Options) of
-        ok -> build(Options);
+        ok -> build(Options, Known);
         {Name, Value, Message} -> {error, {bad_option, Name, Value, Message}}
     end.
 
@@ -130,7 +155,7 @@ condition_shaped(Condition) when is_map(Condition) -> true;
 condition_shaped(Condition) when is_list(Condition) -> lists:all(fun is_map/1, Condition);
 condition_shaped(_) -> false.
 
-build(Options) ->
+build(Options, Known) ->
     Condition = maps:get(block_condition, Options, undefined),
     case vpndetection_condition:validate(Condition) of
         {error, {constrains_nothing, []}} ->
@@ -149,6 +174,7 @@ build(Options) ->
             AllowBots = maps:get(allow_bots, Options, false),
             OnWarn = maps:get(on_warn, Options, fun(M) -> logger:warning(M) end),
             unset_key(Options, OnWarn),
+            unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
             {ok, #{
                 client => Client,
                 owns_client => Owns,
@@ -470,6 +496,74 @@ unset_key(#{api_key := nil}, OnWarn) ->
     ok;
 unset_key(_Options, _OnWarn) ->
     ok.
+
+%% One warning per key that names no option, in key order: it did nothing, and a
+%% visitor got the page where `block_condition' would have refused them.
+unknown_options(Options, Names, OnWarn) ->
+    lists:foreach(
+        fun(Key) ->
+            case lists:member(Key, Names) of
+                true -> ok;
+                false -> _ = OnWarn(unknown_option(Key, Names)), ok
+            end
+        end,
+        lists:sort(maps:keys(Options))
+    ).
+
+unknown_option(Key, Names) ->
+    unicode:characters_to_binary(
+        io_lib:format("unknown option ~tp, which does nothing. ~ts", [Key, hint(Key, Names)])
+    ).
+
+hint(Key, Names) ->
+    case nearest(Key, Names) of
+        {atom, Name} ->
+            io_lib:format("Option names are atoms: write ~ts.", [Name]);
+        {near, Name} ->
+            io_lib:format("Did you mean ~ts?", [Name]);
+        none ->
+            io_lib:format("The options are ~ts.", [lists:join(", ", [atom_to_list(N) || N <- Names])])
+    end.
+
+%% The option `Key' is nearest, or none: the same text written as a binary or a
+%% string, which names no option though its spelling is right, or the likeliest
+%% misspelling at or above `?SUGGEST_AT'. Ties go to the first named.
+nearest(Key, Names) ->
+    case text(Key) of
+        undefined ->
+            none;
+        Text ->
+            case [N || N <- Names, atom_to_list(N) =:= Text, not is_atom(Key)] of
+                [Same | _] ->
+                    {atom, Same};
+                [] ->
+                    Lower = string:lowercase(Text),
+                    Scored = [{string:jaro_similarity(Lower, atom_to_list(N)), N} || N <- Names],
+                    {Score, Name} = lists:foldl(fun({S, _} = Next, {Best, _} = Kept) ->
+                                                    case S > Best of true -> Next; false -> Kept end
+                                                end, hd(Scored), tl(Scored)),
+                    case Score >= ?SUGGEST_AT of
+                        true -> {near, Name};
+                        false -> none
+                    end
+            end
+    end.
+
+%% A key's spelling, where it has one.
+text(Key) when is_atom(Key) ->
+    atom_to_list(Key);
+text(Key) when is_binary(Key) ->
+    case unicode:characters_to_list(Key) of
+        Text when is_list(Text) -> Text;
+        _ -> undefined
+    end;
+text(Key) when is_list(Key) ->
+    case io_lib:printable_unicode_list(Key) of
+        true -> Key;
+        false -> undefined
+    end;
+text(_Key) ->
+    undefined.
 
 client(#{client := Client}) ->
     {Client, false};

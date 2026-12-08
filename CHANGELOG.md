@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.2.0 - 2026-12-08
+
+### Features
+
+- Middleware: warn of an option it does not read, naming the nearest one ([`3bea0fb`](https://github.com/vpndetection-io/sdk-erlang/commit/3bea0fb5994452e15391271a5b7dc25c45064251))
+- Middleware: allow_bots sends the agents of 36 more crawlers ([`4da9809`](https://github.com/vpndetection-io/sdk-erlang/commit/4da9809ac0dc1dac04041017ce68a9fc42531f02))
+
+### Fixes
+
+- Spec 2026.12.05.2: a proxy flag turns false 90 days after the last sighting ([`8a83ad1`](https://github.com/vpndetection-io/sdk-erlang/commit/8a83ad12438a1baa6322f1c5eb41f0c3dc6e635d))
+- Spec 2026.12.06: a public proxy flag turns false 90 days after the last sighting ([`b45ea55`](https://github.com/vpndetection-io/sdk-erlang/commit/b45ea5565a57ef50f33fba3797cc8f664b260c24))
+
 ## 4.1.0 - 2026-12-05
 
 ### Features

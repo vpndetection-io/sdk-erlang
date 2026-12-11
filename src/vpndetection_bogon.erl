@@ -1,7 +1,7 @@
 %% @doc Local classification of addresses that can never be VPN or proxy infrastructure.
 -module(vpndetection_bogon).
 
--export([is_bogon/1, unmapped/1]).
+-export([is_bogon/1, unmapped/1, canonical/1]).
 
 -define(RANGES, {?MODULE, ranges}).
 
@@ -40,6 +40,52 @@ unmapped(Ip) when is_binary(Ip) ->
         {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> list_to_binary(inet:ntoa(v4_of(Hi, Lo)));
         _ -> Ip
     end.
+
+%% @doc The text the API answers an address in, which a cache, a board of requests
+%% in the air and a bound on an address read as the address: an IPv4-mapped
+%% address as the IPv4 address it carries, and any other IPv6 address in RFC 5952's
+%% form (lowercase hex, no leading zeros, the first longest run of two or more zero
+%% groups as `::'). `2A00:1450:0:0:0:0:0:1' and `2a00:1450::1' are one address and
+%% so one text. An IPv4 address, an address with a zone (`fe80::1%eth0') and text
+%% that is no address are returned as given, for the API to judge.
+%%
+%% `inet:ntoa/1' is not used for the IPv6 text: it writes an IPv4-compatible address
+%% with a dotted tail (`::1.2.3.4', `::0.10.0.11'), which RFC 5952 does not.
+-spec canonical(binary()) -> binary().
+canonical(Ip) when is_binary(Ip) ->
+    case binary:match(Ip, <<":">>) =/= nomatch andalso binary:match(Ip, <<"%">>) =:= nomatch
+         andalso inet:parse_address(binary_to_list(Ip)) of
+        {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> list_to_binary(inet:ntoa(v4_of(Hi, Lo)));
+        {ok, Addr} when tuple_size(Addr) =:= 8 -> ipv6_text(Addr);
+        _ -> Ip
+    end.
+
+ipv6_text(Addr) ->
+    Groups = tuple_to_list(Addr),
+    case zero_run(Groups, 0, {0, 0}, {0, 0}) of
+        {Start, Len} when Len >= 2 ->
+            {Head, Rest} = lists:split(Start, Groups),
+            iolist_to_binary([hex(Head), "::", hex(lists:nthtail(Len, Rest))]);
+        _ ->
+            iolist_to_binary(hex(Groups))
+    end.
+
+hex(Groups) ->
+    lists:join(":", [io_lib:format("~.16b", [Group]) || Group <- Groups]).
+
+%% The start and length of the first longest run of zero groups: a later run only
+%% replaces it by being longer.
+zero_run([], _Index, Best, Run) ->
+    longer(Run, Best);
+zero_run([0 | Rest], Index, Best, {_, 0}) ->
+    zero_run(Rest, Index + 1, Best, {Index, 1});
+zero_run([0 | Rest], Index, Best, {Start, Len}) ->
+    zero_run(Rest, Index + 1, Best, {Start, Len + 1});
+zero_run([_ | Rest], Index, Best, Run) ->
+    zero_run(Rest, Index + 1, longer(Run, Best), {0, 0}).
+
+longer({_, Len} = Run, {_, Longest}) when Len > Longest -> Run;
+longer(_Run, Best) -> Best.
 
 v4_of(Hi, Lo) ->
     {Hi bsr 8, Hi band 16#ff, Lo bsr 8, Lo band 16#ff}.

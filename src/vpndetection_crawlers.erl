@@ -7,6 +7,7 @@
 
 terms() ->
     [
+        <<"(nava/">>,
         <<"+http">>,
         <<"accessstatus">>,
         <<"adretriever">>,
@@ -101,6 +102,8 @@ terms() ->
         <<"sansec security monitor">>,
         <<"screaming frog">>,
         <<"securityheaders">>,
+        <<"semonto/">>,
+        <<"sendcloud/">>,
         <<"shopify-captain-hook">>,
         <<"simpay-ipn">>,
         <<"sistrix optimizer">>,
@@ -108,7 +111,9 @@ terms() ->
         <<"skypeuripreview">>,
         <<"slack-imgproxy">>,
         <<"slurp">>,
+        <<"snipcart/">>,
         <<"sogou">>,
+        <<"solarwinds/">>,
         <<"spider">>,
         <<"stape">>,
         <<"statuscake">>,

@@ -83,8 +83,8 @@ Same answer `lookup` would give for that address, and counted the same against y
 {ok, Entitlement} = vpndetection:my_entitlement(Client),
 Plan = maps:get(<<"plan">>, Entitlement),
 Usage = maps:get(<<"usage">>, Entitlement),
-maps:get(<<"name">>, Plan).        % <<"Data">>, what to show
-maps:get(<<"key">>, Plan).         % <<"data_4">>, what to compare against
+maps:get(<<"name">>, Plan).        % the plan's name, what to show
+maps:get(<<"key">>, Plan).         % the plan's key, what to compare against
 maps:get(<<"requests">>, Usage).   % 580
 maps:get(<<"window_end">>, Usage). % when the quota resets
 ```

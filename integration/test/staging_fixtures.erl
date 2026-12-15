@@ -164,7 +164,7 @@ assert_is_vpn(Tier, Result, Raw) ->
             ?assertEqual({Tier, error}, {Tier, maps:find(is_vpn, Result)})
     end.
 
-%% `is_bot' and the AS's `type' are the Data plan's: each may be on the wire or
+%% `is_bot' and the AS's `type' are a paid plan's: each may be on the wire or
 %% off it, and a served one is the right type and reads as served. An AS without
 %% `type' has none in the result either.
 assert_paid_members(Tier, Result, Raw) ->

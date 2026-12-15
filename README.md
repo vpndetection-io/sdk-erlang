@@ -18,7 +18,7 @@ Requires Erlang/OTP 27 or newer. There are no runtime dependencies: everything t
 
 ## Usage
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup answers `{error, #{kind := quota_exceeded}}` until the quota resets ([below](#a-spent-quota)). The Data plan answers every field, `is_bot` and the AS's `type` among them, at the volume you need ([pricing](https://vpndetection.io/pricing)).
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup answers `{error, #{kind := quota_exceeded}}` until the quota resets ([below](#a-spent-quota)). A paid plan answers more fields, at the volume you need ([pricing](https://vpndetection.io/pricing)).
 
 ```erlang
 Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),
@@ -38,17 +38,17 @@ end.
 
 Every call answers `{ok, Term}` or `{error, Error}`. A client holds a cache, which is a process, so build one somewhere long lived and call `vpndetection:close(Client)` when you are finished with it.
 
-### On the Data plan
+### On a paid plan
 
-The Data plan answers every field: `is_bot` (whether an automated client, such as a search engine's crawler, uses the address), the AS's `type` (isp, hosting, education, government or business), `is_hosting`, `is_cdn` and the five proxy flags as well (`is_ispproxy`, an ISP proxy, is a proxy server in a datacenter, on address space an internet service provider registers or announces, with its `ispproxy` detail), the carrier and satellite flags, the five service flags (SSH, SMTP, web, DNS resolver and BitTorrent), city-level `location`, the `company` and the `abuse` contact, the `bot` detail (whose bot uses the address, what it does and whether its operator vouches for the address), the `user_agent` verdict on a user agent you send with the lookup, and the provider (its ID and its name), confidence and last-seen detail behind each flag. Its quotas differ only in how many lookups they include, and a lookup answers `quota_exceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([a spent quota](#a-spent-quota)):
+A paid plan answers more fields, each plan its own set ([pricing](https://vpndetection.io/pricing)): `is_bot` (whether an automated client, such as a search engine's crawler, uses the address), the AS's `type` (isp, hosting, education, government or business), `is_hosting`, `is_cdn` and the five proxy flags as well (`is_ispproxy`, an ISP proxy, is a proxy server in a datacenter, on address space an internet service provider registers or announces, with its `ispproxy` detail), the carrier and satellite flags, the five service flags (SSH, SMTP, web, DNS resolver and BitTorrent), city-level `location`, the `company` and the `abuse` contact, the `bot` detail (whose bot uses the address, what it does and whether its operator vouches for the address), the `user_agent` verdict on a user agent you send with the lookup, and the provider (its ID and its name), confidence and last-seen detail behind each flag. A field your plan does not answer is absent from the answer. A plan's quotas differ only in how many lookups they include, and a lookup answers `quota_exceeded` once a key's organization has spent its quota, or a paid key has reached its overage cap ([a spent quota](#a-spent-quota)):
 
 ```erlang
 {ok, Result} = vpndetection:lookup(Client, <<"45.83.91.1">>),
 maps:get(is_vpn, Result).                        % true
-maps:get(is_hosting, Result).                    % true, on the Data plan
-maps:get(provider, maps:get(vpn, Result)).       % <<"nordvpn">>, on the Data plan
-maps:get(is_bot, Result).                        % whether a bot such as a crawler uses it, on the Data plan
-maps:get(is_ispproxy, Result).                   % whether it is an ISP proxy, on the Data plan
+maps:get(is_hosting, Result).                    % true, on a plan that answers it
+maps:get(provider, maps:get(vpn, Result)).       % <<"nordvpn">>, on a plan that answers it
+maps:get(is_bot, Result).                        % whether a bot such as a crawler uses it, on a plan that answers it
+maps:get(is_ispproxy, Result).                   % whether it is an ISP proxy, on a plan that answers it
 maps:get(confidence, maps:get(ispproxy, Result)). % how sure the listing is, <<"high">>, <<"medium">> or <<"low">>, where is_ispproxy is true
 ```
 
@@ -56,7 +56,7 @@ A detail map that is present but empty (`#{}`) means the flag above it is false.
 
 ### The user agent of the request you are deciding on
 
-Pass the `User-Agent` of the request you are deciding on, and with every field (the Data plan) the answer carries `user_agent`: the agent it names, what kind of client it says it is, and whether this address bears it out. A crawler claiming to be Googlebot from an address Google does not vouch for comes back `spoofed`:
+Pass the `User-Agent` of the request you are deciding on, and on a plan that answers it, the answer carries `user_agent`: the agent it names, what kind of client it says it is, and whether this address bears it out. A crawler claiming to be Googlebot from an address Google does not vouch for comes back `spoofed`:
 
 ```erlang
 {ok, Result} = vpndetection:lookup(Client, <<"66.249.66.1">>,

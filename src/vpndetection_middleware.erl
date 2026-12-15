@@ -387,8 +387,8 @@ verified({agent, _}, #{user_agent := #{verdict := <<"verified">>}}) -> true;
 verified(past, #{bot := #{verified := true}}) -> true;
 verified(_Claim, _Result) -> false.
 
-%% An agent was sent and a served answer carries no verdict: only the Data plan's
-%% answer carries one, so nothing is let through.
+%% An agent was sent and a served answer carries no verdict: only a plan that
+%% answers `user_agent' carries a verdict, so nothing is let through.
 %% A bogon is answered locally, with none.
 report_verdict(_Core, {agent, _}, #{user_agent := _}) ->
     ok;
@@ -397,7 +397,7 @@ report_verdict(_Core, {agent, _}, #{is_bogon := true}) ->
 report_verdict(Core, {agent, _}, _Result) ->
     report(Core, [<<"user_agent">>],
            <<"allow_bots sent the request's user agent, and the answer carries no user_agent verdict, "
-             "so no crawler is let through: only the Data plan's answer carries one">>);
+             "so no crawler is let through: only an answer from a plan that includes it carries one">>);
 report_verdict(_Core, _Claim, _Result) ->
     ok.
 

@@ -82,8 +82,8 @@
     %% The reverse DNS (PTR) name, an empty binary where the address has none.
     hostname => binary(),
     abuse => abuse(),
-    %% What the API made of the user agent the lookup sent, with every field (the
-    %% Data plan). Absent when no agent was sent, and on a bogon.
+    %% What the API made of the user agent the lookup sent, on a plan that
+    %% answers it. Absent when no agent was sent, and on a bogon.
     user_agent => user_agent(),
     %% On every answer to a key: `false', since a key past its organization's quota
     %% is refused with a 429 rather than answered. A true one, if one ever comes,
@@ -178,8 +178,8 @@
 
 %% The AS announcing the address, on every answer: `asn'
 %% is 0 and the rest empty where no announcement covers it. `type', the kind of
-%% network the AS runs, is the Data plan's: absent from an answer that does not
-%% serve it.
+%% network the AS runs, is absent from an answer whose plan does not serve
+%% it.
 -type asn() :: #{
     asn := non_neg_integer(),
     name := binary(),

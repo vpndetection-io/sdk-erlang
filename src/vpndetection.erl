@@ -112,8 +112,8 @@ new() ->
 %% organization's quota: `ip', `is_bogon', `is_vpn', the Tor and relay members,
 %% `is_anycast', `hostname', `location' to the country and `asn' without its
 %% `type'. Past the quota each lookup answers `{error, #{kind := quota_exceeded}}'
-%% until the quota resets (see {@link lookup/3}). The Data plan answers every
-%% field. A batch needs a key on a paid plan. An empty or blank key is read as
+%% until the quota resets (see {@link lookup/3}). A paid plan answers more
+%% fields. A batch needs a key on a paid plan. An empty or blank key is read as
 %% unset, and so are `false', which is what `os:getenv/1' answers for a variable
 %% that is not set, and `nil', Elixir's `System.get_env/1' answer for one. The key
 %% is trimmed, so one read from a file with its newline works; one still holding a
@@ -215,7 +215,7 @@ lookup(Client, Ip) ->
 %% request; an IPv4-mapped address is the IPv4 address it carries.
 %%
 %% `user_agent' in `Options' sends the `User-Agent' of the request you are
-%% deciding on. With every field (the Data plan) the answer then carries `user_agent': the agent it names, its kind, and whether
+%% deciding on. On a plan that answers it, the answer then carries `user_agent': the agent it names, its kind, and whether
 %% this address bears it out (`verdict' is `verified', `spoofed', `unverifiable'
 %% or `not_bot'). An empty agent is none, and one past 1024 characters is sent
 %% whole, since the API cuts it there and answers. The answer is cached apart

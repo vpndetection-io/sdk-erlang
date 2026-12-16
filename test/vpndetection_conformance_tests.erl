@@ -134,7 +134,7 @@ assert_raises(Raises, Stub, Client, Ip, Body) ->
     ?assertEqual(atom(maps:get(<<"kind">>, Raises)), maps:get(kind, Error)),
     ?assertEqual(maps:get(<<"retryable">>, Raises), maps:get(retryable, Error)),
     ?assertEqual(maps:get(<<"status">>, Raises), maps:get(status, Error)),
-    ?assertEqual(<<"the organization's lookups with every field are used; this answer has the basics">>,
+    ?assertEqual(<<"the organization's quota is used up; this answer has the basics">>,
                  maps:get(message, Error)),
     #{result := Result} = Error,
     ?assertEqual(Body, maps:get(raw, Result)),

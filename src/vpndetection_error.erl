@@ -37,7 +37,7 @@
 }.
 
 -define(CAPPED_MESSAGE,
-        <<"the organization's lookups with every field are used; this answer has the basics">>).
+        <<"the organization's quota is used up; this answer has the basics">>).
 -define(DAYS, [<<"Mon">>, <<"Tue">>, <<"Wed">>, <<"Thu">>, <<"Fri">>, <<"Sat">>, <<"Sun">>]).
 -define(WEEKDAYS, [<<"Monday">>, <<"Tuesday">>, <<"Wednesday">>, <<"Thursday">>, <<"Friday">>,
                    <<"Saturday">>, <<"Sunday">>]).

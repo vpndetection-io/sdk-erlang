@@ -134,13 +134,17 @@ new(Options, Known) ->
     end.
 
 %% Each of these used to build: an unknown `on_missing_field' warned, a
-%% `fail_closed' that is no boolean failed open, and a condition that is no map
-%% raised on every request.
+%% `fail_closed' that is no boolean failed open, and a condition that is no map, or
+%% a selector that is no fun, raised on every request.
 bad_option(Options) ->
     Checks = [{on_missing_field, warn, fun(V) -> lists:member(V, [warn, error, ignore]) end,
                <<"on_missing_field must be warn, error or ignore">>},
               {fail_closed, false, fun is_boolean/1, <<"fail_closed must be true or false">>},
               {allow_bots, false, fun is_boolean/1, <<"allow_bots must be true or false">>},
+              {ip_selector, fun(_View) -> undefined end, fun(Selector) -> is_function(Selector, 1) end,
+               <<"ip_selector must be a fun of one argument, the request's view">>},
+              {on_warn, fun(_Message) -> ok end, fun(OnWarn) -> is_function(OnWarn, 1) end,
+               <<"on_warn must be a fun of one argument, the warning">>},
               {block_condition, undefined, fun condition_shaped/1,
                <<"block_condition must be a map of members, or a list of them">>},
               {block_condition, undefined, fun numeric_limits/1,

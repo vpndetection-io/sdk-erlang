@@ -28,7 +28,7 @@
 %% `json:decode/1' produces.
 -module(vpndetection_condition).
 
--export([matches/2, missing_members/2, validate/1, constraint_count/1]).
+-export([matches/2, missing_members/2, validate/1, bad_limit/1, constraint_count/1]).
 
 -export_type([condition/0, conditions/0]).
 
@@ -107,6 +107,42 @@ validate(Condition) ->
         [] -> ok;
         [Empty | _] -> {error, {constrains_nothing, Empty}}
     end.
+
+%% @doc The first bound in a condition whose limit is no number, as its path and
+%% the limit, or `none'.
+%%
+%% Erlang orders every atom, binary, list and map above every number, so a limit
+%% that is none never fails to compare: `lt' and `lte' against one hold for every
+%% answer that carries the member, and a condition built on it blocks every
+%% request, while `gt' and `gte' against one hold for none.
+-spec bad_limit(conditions()) -> none | {binary(), term()}.
+bad_limit(Condition) ->
+    first_bad([bad_limit(One, <<>>) || One <- wrap(Condition)]).
+
+bad_limit(Value, Path) when is_map(Value) ->
+    case is_bound(Value) of
+        true ->
+            first_bad([{join(Path, key(Op)), Limit} || {Op, Limit} <- lists:sort(maps:to_list(Value)),
+                                                       not is_number(Limit)]);
+        false ->
+            first_bad([bad_limit(Member, join(Path, key(Name))) || {Name, Member} <- lists:sort(maps:to_list(Value))])
+    end;
+bad_limit(Value, Path) when is_list(Value) ->
+    case is_string(Value) of
+        true -> none;
+        false -> first_bad([bad_limit(Entry, Path) || Entry <- Value])
+    end;
+bad_limit(_Value, _Path) ->
+    none.
+
+first_bad(Found) ->
+    case [Bad || Bad <- Found, Bad =/= none] of
+        [First | _] -> First;
+        [] -> none
+    end.
+
+join(<<>>, Name) -> Name;
+join(Path, Name) -> <<Path/binary, ".", Name/binary>>.
 
 %% @doc How many leaf constraints a condition actually carries.
 -spec constraint_count(term()) -> non_neg_integer().

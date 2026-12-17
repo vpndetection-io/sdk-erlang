@@ -142,7 +142,9 @@ bad_option(Options) ->
               {fail_closed, false, fun is_boolean/1, <<"fail_closed must be true or false">>},
               {allow_bots, false, fun is_boolean/1, <<"allow_bots must be true or false">>},
               {block_condition, undefined, fun condition_shaped/1,
-               <<"block_condition must be a map of members, or a list of them">>}],
+               <<"block_condition must be a map of members, or a list of them">>},
+              {block_condition, undefined, fun numeric_limits/1,
+               <<"block_condition's bounds (gte, gt, lte, lt) must be numbers">>}],
     Bad = [{Name, V, Message} || {Name, Default, Valid, Message} <- Checks,
                                  V <- [maps:get(Name, Options, Default)], not Valid(V)],
     case Bad of
@@ -154,6 +156,12 @@ condition_shaped(undefined) -> true;
 condition_shaped(Condition) when is_map(Condition) -> true;
 condition_shaped(Condition) when is_list(Condition) -> lists:all(fun is_map/1, Condition);
 condition_shaped(_) -> false.
+
+%% A condition of another shape is condition_shaped/1's to refuse.
+numeric_limits(Condition) when is_map(Condition); is_list(Condition) ->
+    vpndetection_condition:bad_limit(Condition) =:= none;
+numeric_limits(_) ->
+    true.
 
 build(Options, Known) ->
     Condition = maps:get(block_condition, Options, undefined),

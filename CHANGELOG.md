@@ -2,6 +2,29 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.3.0 - 2026-12-17
+
+### Features
+
+- Middleware: allow_bots sends the agents of 5 more crawlers ([`9813539`](https://github.com/vpndetection-io/sdk-erlang/commit/98135397d3a98f8949c9f4d635ecc98acbece441))
+- Middleware: allow_bots sends the agents of 5 more crawlers ([`c508f41`](https://github.com/vpndetection-io/sdk-erlang/commit/c508f41fce09876c8c4073a384ce4ad79ae5de10))
+- Middleware: allow_bots sends the agents of 9 more crawlers ([`1a4b1d3`](https://github.com/vpndetection-io/sdk-erlang/commit/1a4b1d3d1dda3b1b6dba404f2ae1048445693f57))
+- Middleware: allow_bots sends the agents of 7 more crawlers ([`ca4cb6a`](https://github.com/vpndetection-io/sdk-erlang/commit/ca4cb6a01e44dbe25853bb21bf768cf7c04c993f))
+- Middleware: allow_bots sends the agents of 4 more crawlers ([`99f50a5`](https://github.com/vpndetection-io/sdk-erlang/commit/99f50a549f5d4538d12f4adac7fc5e5001e8a94b))
+- Middleware: allow_bots sends the agents of 5 more crawlers ([`782bbbb`](https://github.com/vpndetection-io/sdk-erlang/commit/782bbbb4ce71b2de1bf5a63f82713fcc2c092e79))
+- Crawler terms: daum/ and www.deadlinkchecker.com ([`ad246d4`](https://github.com/vpndetection-io/sdk-erlang/commit/ad246d46f7c790aa368de4d13231dfeeb407da78))
+- Crawler terms: nine more bots ([`0e2085d`](https://github.com/vpndetection-io/sdk-erlang/commit/0e2085ddd7bf5975d532dac443ed8ef075b0c5f0))
+- Crawler terms: four more bots ([`a9d56bc`](https://github.com/vpndetection-io/sdk-erlang/commit/a9d56bc4afe9d9eeda085b3a076731643ccc6d34))
+
+### Fixes
+
+- Cache: one entry for every spelling of an IPv6 address ([`f7afd25`](https://github.com/vpndetection-io/sdk-erlang/commit/f7afd259009736c64248850519abff136aef7b29))
+- Spec 2026.12.14: an ISP proxy's medium confidence names no confirmed seller ([`0c8625d`](https://github.com/vpndetection-io/sdk-erlang/commit/0c8625d6718ce033dc1d37665ce42ecfcce18d99))
+- Spec 2026.12.14.3: a paid plan answers its own fields ([`9746b8e`](https://github.com/vpndetection-io/sdk-erlang/commit/9746b8ec9fb42f8d574f496be8f0bb56bfb1a2d0))
+- Capped answer: say the organization's quota is used up ([`e7c6d66`](https://github.com/vpndetection-io/sdk-erlang/commit/e7c6d6654c5178400d1d86deafab05d52068c226))
+- Middleware: refuse a bound whose limit is no number ([`ae1a625`](https://github.com/vpndetection-io/sdk-erlang/commit/ae1a6254599aa3fe6c7ecec6fa2bc809f05e6f94))
+- Middleware: refuse an ip_selector or on_warn that cannot be called ([`e201542`](https://github.com/vpndetection-io/sdk-erlang/commit/e2015424e5b6b7d39bd054ead013561a0e835f82))
+
 ## 4.2.0 - 2026-12-08
 
 ### Features

@@ -18,7 +18,7 @@ Requires Erlang/OTP 27 or newer. There are no runtime dependencies: everything t
 
 ## Usage
 
-**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key answers the core answer on its organization's quota: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup answers `{error, #{kind := quota_exceeded}}` until the quota resets ([below](#a-spent-quota)). A paid plan answers more fields, at the volume you need ([pricing](https://vpndetection.io/pricing)).
+**Start with a free API key**, no card needed: create one in the [console](https://app.vpndetection.io) and pass it in. A free key returns the core fields on its organization's quota: `ip`, `is_vpn`, Tor and relay detection, `is_anycast`, `hostname` (the reverse DNS name), country-level `location` and `asn` with the AS's country and RPKI status, without its `type`. Past the quota, each lookup answers `{error, #{kind := quota_exceeded}}` until the quota resets ([below](#a-spent-quota)). A paid plan answers more fields, at the volume you need ([pricing](https://vpndetection.io/pricing)).
 
 ```erlang
 Client = vpndetection:new(#{api_key => os:getenv("VPNDETECTION_API_KEY")}),

@@ -193,7 +193,7 @@ build(Options, Known) ->
 core(Options, Known, Condition, Client, Owns) ->
     AllowBots = maps:get(allow_bots, Options, false),
     OnWarn = maps:get(on_warn, Options, fun(M) -> logger:warning(M) end),
-    unset_key(Options, OnWarn),
+    unset_key(Options, Client, OnWarn),
     unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
     {ok, #{
         client => Client,
@@ -503,18 +503,24 @@ warn(Core, Message) ->
 
 %% `false' is what `os:getenv/1' answers for a variable that is not set, so a core
 %% built from one has no key: said once, here, because every lookup then goes out
-%% without one.
-unset_key(#{client := _}, _OnWarn) ->
+%% without one. An empty or blank key is the same variable read from a file or a
+%% shell's `${VAR}', and the client judges what is blank (it trims the key as it
+%% takes it), so the core warns where the client it built holds none.
+unset_key(#{client := _}, _Client, _OnWarn) ->
     ok;
-unset_key(#{api_key := false}, OnWarn) ->
+unset_key(#{api_key := false}, _Client, OnWarn) ->
     _ = OnWarn(<<"api_key is false, which os:getenv/1 answers for an unset variable, so no API key "
                  "is set: create a free one at https://app.vpndetection.io">>),
     ok;
-unset_key(#{api_key := nil}, OnWarn) ->
+unset_key(#{api_key := nil}, _Client, OnWarn) ->
     _ = OnWarn(<<"api_key is nil, which Elixir's System.get_env/1 answers for an unset variable, so "
                  "no API key is set: create a free one at https://app.vpndetection.io">>),
     ok;
-unset_key(_Options, _OnWarn) ->
+unset_key(#{api_key := Key}, #{api_key := undefined}, OnWarn) when Key =/= undefined ->
+    _ = OnWarn(<<"api_key is empty or blank, which is what an unset variable interpolates to, so "
+                 "no API key is set: create a free one at https://app.vpndetection.io">>),
+    ok;
+unset_key(_Options, _Client, _OnWarn) ->
     ok.
 
 %% One warning per key that names no option, in key order: it did nothing, and a

@@ -28,7 +28,8 @@
 %% `json:decode/1' produces.
 -module(vpndetection_condition).
 
--export([matches/2, missing_members/2, validate/1, bad_limit/1, constraint_count/1]).
+-export([matches/2, missing_members/2, validate/1, bad_limit/1, constraint_count/1, operators/0,
+         objects/1]).
 
 -export_type([condition/0, conditions/0]).
 
@@ -134,6 +135,31 @@ bad_limit(Value, Path) when is_list(Value) ->
     end;
 bad_limit(_Value, _Path) ->
     none.
+
+%% @doc The bound operators, `gte', `gt', `lte' and `lt'.
+-spec operators() -> [atom()].
+operators() -> [gte, gt, lte, lt].
+
+%% @doc Every object a condition holds below its members, as its path (`resproxy.hits')
+%% and the object, in key order: a nested condition, a bound, or the entry of an
+%% any-of that is one. A condition's own members are not among them.
+-spec objects(conditions()) -> [{binary(), map()}].
+objects(Condition) ->
+    lists:append([members(One, <<>>) || One <- wrap(Condition)]).
+
+members(Condition, Path) ->
+    lists:append([objects_in(Want, join(Path, key(Member)))
+                  || {Member, Want} <- lists:sort(maps:to_list(Condition))]).
+
+objects_in(Value, Path) when is_map(Value) ->
+    [{Path, Value} | members(Value, Path)];
+objects_in(Value, Path) when is_list(Value) ->
+    case is_string(Value) of
+        true -> [];
+        false -> lists:append([objects_in(Entry, Path) || Entry <- Value])
+    end;
+objects_in(_Value, _Path) ->
+    [].
 
 first_bad(Found) ->
     case [Bad || Bad <- Found, Bad =/= none] of

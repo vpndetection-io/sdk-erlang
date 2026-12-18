@@ -120,7 +120,10 @@
 %% `block_conditon' or `allow_bot' would leave a VPN visitor unblocked or a crawler
 %% blocked without a word. Each is warned of once, through `on_warn' as every
 %% other warning is, naming the key and the nearest option; the core still builds,
-%% so an application carrying a stray key keeps starting.
+%% so an application carrying a stray key keeps starting. A bound operator spelled
+%% another way (`gtee', `GTE'), or a key that is none of them beside one (`eq' beside
+%% `gte'), is warned of the same way, naming the nearest operator: the object is no
+%% bound then, and blocks nothing.
 -spec new(options()) -> {ok, core()} | {error, term()}.
 new(Options) ->
     new(Options, []).
@@ -195,6 +198,7 @@ core(Options, Known, Condition, Client, Owns) ->
     OnWarn = maps:get(on_warn, Options, fun(M) -> logger:warning(M) end),
     unset_key(Options, Client, OnWarn),
     unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
+    unknown_operators(Condition, OnWarn),
     {ok, #{
         client => Client,
         owns_client => Owns,
@@ -538,18 +542,65 @@ unknown_options(Options, Names, OnWarn) ->
 
 unknown_option(Key, Names) ->
     unicode:characters_to_binary(
-        io_lib:format("unknown option ~tp, which does nothing. ~ts", [Key, hint(Key, Names)])
+        io_lib:format("unknown option ~tp, which does nothing. ~ts", [Key, hint(Key, Names, "options")])
     ).
 
-hint(Key, Names) ->
+hint(Key, Names, Noun) ->
     case nearest(Key, Names) of
         {atom, Name} ->
             io_lib:format("Option names are atoms: write ~ts.", [Name]);
         {near, Name} ->
             io_lib:format("Did you mean ~ts?", [Name]);
         none ->
-            io_lib:format("The options are ~ts.", [lists:join(", ", [atom_to_list(N) || N <- Names])])
+            io_lib:format("The ~ts are ~ts.", [Noun, lists:join(", ", [atom_to_list(N) || N <- Names])])
     end.
+
+%% A bound is an object whose keys are all operators. One with a key that is none,
+%% beside an operator or a key spelled like one (`gtee', `GTE', `eq' beside `gte'),
+%% reads as a nested condition on a number's members: it never matches, and blocks
+%% nothing. Warned of at build, one line for each such key, in key order, naming the
+%% nearest operator where there is one. An object with neither is a nested condition
+%% on members, and says nothing.
+unknown_operators(undefined, _OnWarn) ->
+    ok;
+unknown_operators(Condition, OnWarn) ->
+    Operators = vpndetection_condition:operators(),
+    lists:foreach(fun({Path, Object}) -> stray_operators(Path, Object, Operators, OnWarn) end,
+                  vpndetection_condition:objects(Condition)).
+
+stray_operators(Path, Object, Operators, OnWarn) ->
+    Keys = lists:sort(maps:keys(Object)),
+    case lists:any(fun(Key) -> operator_like(Key, Operators) end, Keys) of
+        true ->
+            lists:foreach(fun(Key) -> OnWarn(unknown_operator(Path, Key, Operators)) end,
+                          [Key || Key <- Keys, not operator(Key, Operators)]);
+        false ->
+            ok
+    end.
+
+%% Spelled as an operator, as an atom, a binary or a string, which each reads as one.
+operator(Key, Operators) ->
+    lists:member(text(Key), [atom_to_list(Operator) || Operator <- Operators]).
+
+%% An operator, or one spelled so near it that a typo is the likelier reading.
+operator_like(Key, Operators) ->
+    operator(Key, Operators) orelse
+        case nearest(Key, Operators) of
+            {near, _} -> true;
+            _ -> false
+        end.
+
+unknown_operator(Path, Key, Operators) ->
+    Spelled = case text(Key) of
+        undefined -> io_lib:format("~tp", [Key]);
+        Text -> Text
+    end,
+    unicode:characters_to_binary(
+        io_lib:format("block_condition's ~ts.~ts is no bound operator, so the object holding it is "
+                      "read as a nested condition, never as a bound, and its terms never match "
+                      "a number. ~ts",
+                      [Path, Spelled, hint(Key, Operators, "bound operators")])
+    ).
 
 %% The option `Key' is nearest, or none: the same text written as a binary or a
 %% string, which names no option though its spelling is right, or the likeliest

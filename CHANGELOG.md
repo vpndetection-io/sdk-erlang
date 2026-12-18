@@ -2,6 +2,19 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.3.1 - 2026-12-18
+
+### Features
+
+- Crawler terms: Adyen and AlertSite ([`f6092b1`](https://github.com/vpndetection-io/sdk-erlang/commit/f6092b1d99d6358f34de26329ec7f88dafee0951))
+
+### Fixes
+
+- Middleware: an unset timeout_ms or retries is the default, a bad one is refused ([`92db783`](https://github.com/vpndetection-io/sdk-erlang/commit/92db783fd541d9156652e45381fcc3891d173cda))
+- Selectors: refuse an xff depth that is no count ([`4df3354`](https://github.com/vpndetection-io/sdk-erlang/commit/4df3354bd69bf7c89c3d7aece304973a5aa7a779))
+- Middleware: warn of an empty api_key, as of a false or nil one ([`8a8f51f`](https://github.com/vpndetection-io/sdk-erlang/commit/8a8f51f9f96a42f73c061a6922bfc295c48b8efb))
+- Middleware: warn of a bound operator that is misspelled, naming the nearest ([`b1c7ccd`](https://github.com/vpndetection-io/sdk-erlang/commit/b1c7ccd9934123f30e0661edca32c74461e2fa41))
+
 ## 4.3.0 - 2026-12-17
 
 ### Features

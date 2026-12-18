@@ -55,10 +55,12 @@
     client => vpndetection:client(),
     api_key => binary() | string() | false | nil,
     base_url => binary() | string(),
-    %% How long a lookup may hold the request. Ignored when `client' is set.
-    timeout_ms => pos_integer(),
-    %% Retry attempts for a transient failure. Ignored when `client' is set.
-    retries => non_neg_integer(),
+    %% How long a lookup may hold the request, 2500 ms when left out or unset
+    %% (`undefined', `null' or `nil'). Ignored when `client' is set.
+    timeout_ms => pos_integer() | infinity | undefined | null | nil,
+    %% Retry attempts for a transient failure, 0 when left out or unset. Ignored
+    %% when `client' is set.
+    retries => non_neg_integer() | undefined | null | nil,
     %% How the client address is decided. Defaults to the framework's own accessor.
     ip_selector => vpndetection_selectors:selector(),
     %% What to block on. Leave it out to only enrich the request.
@@ -182,27 +184,32 @@ build(Options, Known) ->
                         "a member set to false or null is ignored, so state the positive "
                         "signals you act on">>}};
         ok ->
-            {Client, Owns} = client(Options),
-            AllowBots = maps:get(allow_bots, Options, false),
-            OnWarn = maps:get(on_warn, Options, fun(M) -> logger:warning(M) end),
-            unset_key(Options, OnWarn),
-            unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
-            {ok, #{
-                client => Client,
-                owns_client => Owns,
-                selector => maps:get(
-                    ip_selector, Options, vpndetection_selectors:framework_ip()
-                ),
-                condition => Condition,
-                fail_closed => maps:get(fail_closed, Options, false),
-                allow_bots => AllowBots,
-                agents => agents(AllowBots),
-                on_missing_field => maps:get(on_missing_field, Options, warn),
-                on_warn => OnWarn,
-                warned => make_ref(),
-                capped_logged => atomics:new(1, [])
-            }}
+            case client(Options) of
+                {error, _} = Error -> Error;
+                {ok, Client, Owns} -> core(Options, Known, Condition, Client, Owns)
+            end
     end.
+
+core(Options, Known, Condition, Client, Owns) ->
+    AllowBots = maps:get(allow_bots, Options, false),
+    OnWarn = maps:get(on_warn, Options, fun(M) -> logger:warning(M) end),
+    unset_key(Options, OnWarn),
+    unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
+    {ok, #{
+        client => Client,
+        owns_client => Owns,
+        selector => maps:get(
+            ip_selector, Options, vpndetection_selectors:framework_ip()
+        ),
+        condition => Condition,
+        fail_closed => maps:get(fail_closed, Options, false),
+        allow_bots => AllowBots,
+        agents => agents(AllowBots),
+        on_missing_field => maps:get(on_missing_field, Options, warn),
+        on_warn => OnWarn,
+        warned => make_ref(),
+        capped_logged => atomics:new(1, [])
+    }}.
 
 %% @doc Whether a condition was configured at all.
 -spec blocking(core()) -> boolean().
@@ -578,12 +585,34 @@ text(Key) when is_list(Key) ->
 text(_Key) ->
     undefined.
 
+%% The client the core uses: the one passed in, or one built here on the middleware's
+%% own defaults. A `timeout_ms' or `retries' that is `undefined', `null' or `nil' is
+%% left unset, as a config file or a missing key leaves it, so it reads as the default
+%% and never as the client's own (30 s, two retries). A value that is no timeout or no
+%% count is refused as every other option no request could use is, the client being the
+%% judge of what one is.
 client(#{client := Client}) ->
-    {Client, false};
+    {ok, Client, false};
 client(Options) ->
     Base = #{
-        timeout_ms => maps:get(timeout_ms, Options, ?DEFAULT_TIMEOUT_MS),
-        retries => maps:get(retries, Options, ?DEFAULT_RETRIES)
+        timeout_ms => set(timeout_ms, Options, ?DEFAULT_TIMEOUT_MS),
+        retries => set(retries, Options, ?DEFAULT_RETRIES)
     },
     Carried = maps:with([api_key, base_url], Options),
-    {vpndetection:new(maps:merge(Base, Carried)), true}.
+    try vpndetection:new(maps:merge(Base, Carried)) of
+        Client ->
+            {ok, Client, true}
+    catch
+        error:{badarg, {timeout_ms, Value}} ->
+            {error, {bad_option, timeout_ms, Value,
+                     <<"timeout_ms must be infinity or an integer of milliseconds from 1 to 4294967295">>}};
+        error:{badarg, {retries, Value}} ->
+            {error, {bad_option, retries, Value, <<"retries must be an integer of 0 or more">>}}
+    end.
+
+%% An option's value, or its default when it is left out or unset.
+set(Name, Options, Default) ->
+    case maps:get(Name, Options, undefined) of
+        Unset when Unset =:= undefined; Unset =:= null; Unset =:= nil -> Default;
+        Value -> Value
+    end.

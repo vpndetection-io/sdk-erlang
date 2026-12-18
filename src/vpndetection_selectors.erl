@@ -41,7 +41,12 @@ framework_ip() ->
 %% this returns their forgery. It is only trustworthy when an edge you control
 %% overwrites the header. When you know how many proxies sit in front, count
 %% from the right: depth 1 is the address your nearest proxy saw.
+%%
+%% Raises `{badarg, {depth, Depth}}' for a depth that is no integer of 0 or more,
+%% where the selector it built would fail every request that carried a chain.
 -spec xff(non_neg_integer()) -> selector().
+xff(Depth) when not is_integer(Depth); Depth < 0 ->
+    error({badarg, {depth, Depth}});
 xff(Depth) ->
     fun(View) ->
         Raw =

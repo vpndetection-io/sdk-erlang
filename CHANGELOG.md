@@ -2,6 +2,20 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.3.2 - 2026-12-22
+
+### Features
+
+- Crawler terms: six more bots ([`7d64df1`](https://github.com/vpndetection-io/sdk-erlang/commit/7d64df1d06864612a96a80af9f41e143eb34d386))
+- Crawler terms: six more bots ([`10f8bc8`](https://github.com/vpndetection-io/sdk-erlang/commit/10f8bc876020c9e20e5006ae3a4e0c1e866343d7))
+- Crawler terms: seven more bots ([`7a4a0c1`](https://github.com/vpndetection-io/sdk-erlang/commit/7a4a0c1611234949350860ffc06aa94a0cd6b589))
+
+### Fixes
+
+- Spec 2026.12.22: the ISP proxy confidence levels reworded ([`db2cf7d`](https://github.com/vpndetection-io/sdk-erlang/commit/db2cf7d3e6dd357d9322a6c4bbf11f11906cd824))
+- Middleware: warn of a non-public client address once, whatever the address ([`28d6243`](https://github.com/vpndetection-io/sdk-erlang/commit/28d6243a1b21f60744d9d660400c359f075fa2dd))
+- Bogons: judge a zoned IPv6 address without its zone ([`466354f`](https://github.com/vpndetection-io/sdk-erlang/commit/466354f3d0a67be769554095251927aee92350a1))
+
 ## 4.3.1 - 2026-12-18
 
 ### Features

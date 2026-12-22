@@ -1,7 +1,7 @@
 %% @doc Local classification of addresses that can never be VPN or proxy infrastructure.
 -module(vpndetection_bogon).
 
--export([is_bogon/1, unmapped/1, canonical/1]).
+-export([is_bogon/1, unmapped/1, canonical/1, unzoned/1, public/1]).
 
 -define(RANGES, {?MODULE, ranges}).
 
@@ -30,9 +30,14 @@ is_bogon(Ip) when is_list(Ip) ->
 is_bogon(_) ->
     false.
 
-%% The text without its zone, which names an interface and is no part of the
-%% address. Cut here because `inet:parse_address/1' reads a zone on a link-local
-%% address alone (OTP 27 to 29) and refuses `::1%lo'. Only an IPv6 address has one.
+%% @doc The text without its zone, which names an interface and is no part of the
+%% address: any text may follow the `%'. Only an IPv6 address has one.
+%%
+%% Cut here because `inet:parse_address/1' reads a zone on a link-local address
+%% alone (OTP 27 to 29) and refuses `::1%lo'.
+-spec unzoned(binary()) -> binary(); (string()) -> string().
+unzoned(Ip) when is_binary(Ip) ->
+    list_to_binary(unzoned(binary_to_list(Ip)));
 unzoned(Ip) ->
     case lists:splitwith(fun(C) -> C =/= $% end, Ip) of
         {Address, [$%, _ | _]} ->
@@ -75,6 +80,22 @@ canonical(Ip) when is_binary(Ip) ->
         {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> list_to_binary(inet:ntoa(v4_of(Hi, Lo)));
         {ok, Addr} when tuple_size(Addr) =:= 8 -> ipv6_text(Addr);
         _ -> Ip
+    end.
+
+%% @doc The one text a public address is held under, whatever its spelling or its
+%% zone, or `undefined' for an address that is not public and text that is none.
+-spec public(binary()) -> binary() | undefined.
+public(Ip) ->
+    Address = unzoned(Ip),
+    case inet:parse_address(binary_to_list(Address)) of
+        {ok, Parsed} ->
+            case is_bogon(Address) of
+                true -> undefined;
+                false when tuple_size(Parsed) =:= 4 -> list_to_binary(inet:ntoa(Parsed));
+                false -> canonical(Address)
+            end;
+        {error, _} ->
+            undefined
     end.
 
 ipv6_text(Addr) ->

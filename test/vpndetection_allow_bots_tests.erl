@@ -114,6 +114,24 @@ one_address_is_looked_up_with_at_most_four_crawler_agents_test() ->
     ?assertMatch(#{blocked := false}, found(Core, crawler(5), <<"66.249.66.2">>)),
     ?assertEqual(crawler(5), lists:last(agents(Seen))).
 
+%% The bound is the address's, whatever zone a visitor writes after it.
+a_zone_gives_an_address_no_agents_of_its_own_test() ->
+    {Core, Seen, _} = core(#{allow_bots => true, block_condition => ?IS_BOT}, verified_any),
+    [found(Core, crawler(N), <<"2001:4860:4801:10::1%", (integer_to_binary(N))/binary>>) || N <- [1, 2, 3, 4, 5]],
+    ?assertEqual([crawler(1), crawler(2), crawler(3), crawler(4), none], agents(Seen)).
+
+%% No agent is held for an address that is not public or text that is none, so a
+%% header a visitor fills crowds no crawler's address out and holds none of its text.
+agents_are_held_for_public_addresses_alone_test() ->
+    {#{agents := Agents} = Core, _, _} = core(#{allow_bots => true}, verified_any),
+    Long = binary:copy(<<"z">>, 8000),
+    [vpndetection_middleware:evaluate(Core, view(#{<<"user-agent">> => ?GOOGLEBOT}, Ip))
+     || Ip <- [<<"10.0.0.1">>, <<"fe80::1%", Long/binary>>, Long, <<"999.1.1.1">>,
+               <<"2001:4860:4801:10::1%", Long/binary>>, <<"66.249.66.1">>]],
+    #{entries := Entries} = Agents,
+    ?assertEqual([<<"2001:4860:4801:10::1">>, <<"66.249.66.1">>],
+                 lists:sort([element(1, Entry) || Entry <- ets:tab2list(Entries)])).
+
 %% An address its operator vouches for passes as a crawler past the bound too.
 past_the_bound_an_address_its_operator_vouches_for_still_passes_test() ->
     {Core, Seen, _} = core(#{allow_bots => true, block_condition => ?IS_BOT},

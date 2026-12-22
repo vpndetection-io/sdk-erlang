@@ -319,15 +319,19 @@ claim(_Core, _Ip, _View) ->
 claim_agent(_Agents, _Ip, undefined) ->
     none;
 claim_agent(Agents, Ip, Agent) ->
-    case names_crawler(Agent) of
+    case names_crawler(Agent) andalso vpndetection_bogon:public(Ip) of
         false ->
             none;
-        true ->
+        %% A bogon is answered here and text that is no address by a refusal, so
+        %% an agent of theirs earns no verdict and none is held for them.
+        undefined ->
+            none;
+        Address ->
             %% Held as a digest, so what an address costs the cache does not
-            %% grow with the agents it sends, and under the address's canonical
-            %% text, so a header's spellings of it share one bound.
-            case vpndetection_cache:claim(Agents, vpndetection_bogon:canonical(Ip),
-                                          crypto:hash(sha256, Agent), ?MAX_AGENTS_PER_ADDRESS) of
+            %% grow with the agents it sends, and under the address's one text,
+            %% so a header's spellings of it, or zones, share one bound.
+            case vpndetection_cache:claim(Agents, Address, crypto:hash(sha256, Agent),
+                                          ?MAX_AGENTS_PER_ADDRESS) of
                 sent -> {agent, Agent};
                 past -> past
             end
@@ -463,10 +467,11 @@ maybe_warn_bogon(Core, Ip) ->
         false ->
             ok;
         true ->
-            %% Once per core whatever the address, which a visitor can write.
+            %% Once per core whatever the address, which a visitor can write, and named
+            %% without its zone, which may be any text: it would go to the log.
             warn(Core, not_public, <<
                 "resolved the client address as ",
-                Ip/binary,
+                (vpndetection_bogon:unzoned(Ip))/binary,
                 ", which is not a public address. If this application runs behind a proxy or "
                 "load balancer, pass an ip_selector that reads the address your edge forwards: "
                 "the socket peer is the proxy's own."

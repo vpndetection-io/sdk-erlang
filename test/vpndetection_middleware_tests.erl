@@ -155,6 +155,21 @@ corpus_private_client_addresses_warn_once_however_many_there_are_test() ->
     ?assertNotEqual(nomatch, binary:match(lists:last(seen(Warnings)), <<"is_hosting">>)),
     vpndetection_stub:stop(Stub).
 
+%% A zone is any text at all, so a header a visitor writes could otherwise put its
+%% own words in the log. The answer keeps the address as it was selected.
+the_private_address_warning_leaves_out_a_zone_test() ->
+    Zoned = <<"fe80::1%", 27, "[2J forged log text">>,
+    Warnings = collector(),
+    {Stub, Core} = serving(#{}, #{ip_selector => vpndetection_selectors:header(<<"x-real-ip">>),
+                                  on_warn => sink(Warnings)}),
+    {ok, Found} = vpndetection_middleware:evaluate(Core, view(undefined, #{<<"x-real-ip">> => Zoned})),
+    ?assertMatch(#{ip := Zoned, result := #{is_bogon := true}}, Found),
+    [Warning] = seen(Warnings),
+    ?assertNotEqual(nomatch, binary:match(Warning, <<"as fe80::1, which is not a public address">>)),
+    ?assertEqual(nomatch, binary:match(Warning, <<"forged">>)),
+    ?assertEqual(0, vpndetection_stub:calls(Stub)),
+    vpndetection_stub:stop(Stub).
+
 %% A killed cache answers every read as a miss, so each request costs a lookup:
 %% through 3.8.0 nothing said so (a core built in `start/2' links its cache to the
 %% application master, which ignores the exit).

@@ -107,6 +107,34 @@ a_bogon_keeps_the_ip_it_was_passed_as_test() ->
     vpndetection:close(Client),
     vpndetection_stub:stop(Stub).
 
+%% A zone names the interface and is no part of the address, so a zoned bogon is
+%% one still: answered locally, alone or in a batch, under the text as passed.
+a_zoned_bogon_sends_nothing_and_keeps_the_text_it_was_passed_as_test() ->
+    Stub = vpndetection_stub:start(#{}),
+    Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), retries => 0}),
+    Zoned = [<<"fe80::1%eth0">>, <<"::1%lo">>, <<"FE80::1%12">>, <<"::ffff:10.0.0.1%eth0">>],
+    [?assertMatch({Ip, {ok, #{ip := Ip, is_bogon := true}}}, {Ip, vpndetection:lookup(Client, Ip)})
+     || Ip <- Zoned],
+    Got = vpndetection:lookup_batch(Client, Zoned),
+    ?assertEqual(lists:sort(Zoned), lists:sort(maps:keys(Got))),
+    [?assertMatch({Ip, {ok, #{ip := Ip, is_bogon := true}}}, {Ip, maps:get(Ip, Got)}) || Ip <- Zoned],
+    ?assertEqual(0, vpndetection_stub:calls(Stub)),
+    vpndetection:close(Client),
+    vpndetection_stub:stop(Stub).
+
+%% A zoned address that is no bogon goes to the API as written, zone and all.
+a_zoned_public_address_is_sent_as_written_test() ->
+    flush(),
+    Ips = [<<"2606:4700:4700::1111%eth0">>, <<"::ffff:8.8.8.8%eth0">>],
+    {Stub, Http} = origin(#{<<"carries">> => hd(Ips), <<"ips">> => tl(Ips)}),
+    Client = vpndetection:new(#{http => Http, retries => 0, cache => false}),
+    [{ok, _} = vpndetection:lookup(Client, Ip) || Ip <- Ips],
+    ?assertEqual([<<"/", Ip/binary>> || Ip <- Ips], paths()),
+    _ = vpndetection:lookup_batch(Client, Ips),
+    ?assertEqual(Ips, sent_ips()),
+    vpndetection:close(Client),
+    vpndetection_stub:stop(Stub).
+
 %%% ------------------------------------------------------------------ helpers
 
 spellings() ->

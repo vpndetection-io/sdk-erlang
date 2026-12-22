@@ -9,6 +9,9 @@
 %% multicast or otherwise not routable on the public internet, including the
 %% IPv6 equivalents and the 6to4 and Teredo ranges that wrap them.
 %%
+%% An IPv6 address's zone (`%eth0') is dropped before judging, so `fe80::1%eth0'
+%% is judged as `fe80::1'.
+%%
 %% Anything that is not a well-formed address is `false': the API decides what
 %% counts as an address, and answering `true' here would swallow the 400 that
 %% tells the caller their input was wrong.
@@ -18,7 +21,7 @@ is_bogon(Ip) when is_binary(Ip) ->
 is_bogon(Ip) when is_list(Ip) ->
     {V4, V6} = ranges(),
     %% An IPv4-mapped address is judged as the IPv4 address it carries.
-    case inet:parse_address(Ip) of
+    case inet:parse_address(unzoned(Ip)) of
         {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> in_any(to_int(v4_of(Hi, Lo), 8), V4);
         {ok, Addr} when tuple_size(Addr) =:= 4 -> in_any(to_int(Addr, 8), V4);
         {ok, Addr} when tuple_size(Addr) =:= 8 -> in_any(to_int(Addr, 16), V6);
@@ -26,6 +29,20 @@ is_bogon(Ip) when is_list(Ip) ->
     end;
 is_bogon(_) ->
     false.
+
+%% The text without its zone, which names an interface and is no part of the
+%% address. Cut here because `inet:parse_address/1' reads a zone on a link-local
+%% address alone (OTP 27 to 29) and refuses `::1%lo'. Only an IPv6 address has one.
+unzoned(Ip) ->
+    case lists:splitwith(fun(C) -> C =/= $% end, Ip) of
+        {Address, [$%, _ | _]} ->
+            case lists:member($:, Address) of
+                true -> Address;
+                false -> Ip
+            end;
+        _ ->
+            Ip
+    end.
 
 %% @doc The IPv4 address an IPv4-mapped IPv6 address (`::ffff:a.b.c.d', in any
 %% spelling) carries, dotted, and any other address as given.
@@ -47,7 +64,7 @@ unmapped(Ip) when is_binary(Ip) ->
 %% form (lowercase hex, no leading zeros, the first longest run of two or more zero
 %% groups as `::'). `2A00:1450:0:0:0:0:0:1' and `2a00:1450::1' are one address and
 %% so one text. An IPv4 address, an address with a zone (`fe80::1%eth0') and text
-%% that is no address are returned as given, for the API to judge.
+%% that is no address are returned as given.
 %%
 %% `inet:ntoa/1' is not used for the IPv6 text: it writes an IPv4-compatible address
 %% with a dotted tail (`::1.2.3.4', `::0.10.0.11'), which RFC 5952 does not.

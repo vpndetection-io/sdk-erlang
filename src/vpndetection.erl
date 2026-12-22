@@ -174,7 +174,7 @@ close(#{cache := Cache}) ->
 
 %% @doc Whether an address is private, loopback, link-local, documentation,
 %% multicast or otherwise not routable, including the IPv6 equivalents and the
-%% 6to4 and Teredo ranges.
+%% 6to4 and Teredo ranges. An IPv6 address is judged without its zone (`%eth0').
 %%
 %% These are the addresses {@link lookup/2} answers locally, so they cost no
 %% request and no quota. Usable without a client.

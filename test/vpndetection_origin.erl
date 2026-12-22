@@ -7,7 +7,7 @@
 %% that the second request carried no credential.
 -module(vpndetection_origin).
 
--export([start/1, stop/1, base_url/1, peak/1, hits/2, authorized/2, payload/0]).
+-export([start/1, stop/1, base_url/1, peak/1, connections/1, hits/2, authorized/2, payload/0]).
 
 -define(HUGE_BYTES, 5000000000).
 -define(PAYLOAD_BYTES, 3000000).
@@ -33,6 +33,10 @@ base_url(Pid) ->
 peak(Pid) ->
     ask(Pid, peak).
 
+%% @doc How many connections were opened.
+connections(Pid) ->
+    ask(Pid, connections).
+
 %% @doc How many times one path was requested.
 hits(Pid, Path) ->
     maps:get(Path, ask(Pid, hits), 0).
@@ -56,7 +60,8 @@ boot(Parent, Options) ->
     Self = self(),
     spawn_link(fun() -> accept_loop(Listen, Self, Options#{port => Port}) end),
     Parent ! {?MODULE, self(), ready},
-    loop(#{port => Port, in_flight => 0, peak => 0, hits => #{}, authorized => #{}}).
+    loop(#{port => Port, in_flight => 0, peak => 0, hits => #{}, authorized => #{},
+           connections => 0}).
 
 loop(#{in_flight := InFlight, peak := Peak, hits := Hits, authorized := Auth} = State) ->
     receive
@@ -67,7 +72,10 @@ loop(#{in_flight := InFlight, peak := Peak, hits := Hits, authorized := Auth} = 
                                                        Credentialed, Auth)});
         finished ->
             loop(State#{in_flight := InFlight - 1});
-        {Key, From, Ref} when Key =:= port; Key =:= peak; Key =:= hits; Key =:= authorized ->
+        connected ->
+            loop(State#{connections := maps:get(connections, State) + 1});
+        {Key, From, Ref} when Key =:= port; Key =:= peak; Key =:= hits; Key =:= authorized;
+                              Key =:= connections ->
             From ! {Ref, maps:get(Key, State)},
             loop(State);
         {stop, From, Ref} ->
@@ -77,6 +85,7 @@ loop(#{in_flight := InFlight, peak := Peak, hits := Hits, authorized := Auth} = 
 accept_loop(Listen, Counter, Options) ->
     case gen_tcp:accept(Listen) of
         {ok, Socket} ->
+            Counter ! connected,
             spawn(fun() -> serve(Socket, Counter, Options) end),
             accept_loop(Listen, Counter, Options);
         {error, closed} ->
@@ -84,6 +93,7 @@ accept_loop(Listen, Counter, Options) ->
     end.
 
 serve(Socket, Counter, Options) ->
+    put(keep_alive, maps:get(keep_alive, Options, false)),
     case read_request(Socket) of
         {ok, Path, Query, Credentialed, Body} ->
             Counter ! {started, Path, Credentialed},
@@ -96,7 +106,15 @@ serve(Socket, Counter, Options) ->
                 {error, _} -> respond(Socket, Path, Query, Options)
             end,
             Counter ! finished,
-            gen_tcp:close(Socket);
+            %% `keep_alive' answers the connection's next request too, as the API does,
+            %% so a request that waits behind another's answer is seen to wait.
+            case Options of
+                #{keep_alive := true} ->
+                    ok = inet:setopts(Socket, [{packet, http_bin}]),
+                    serve(Socket, Counter, Options);
+                _ ->
+                    gen_tcp:close(Socket)
+            end;
         error ->
             gen_tcp:close(Socket)
     end.
@@ -263,7 +281,8 @@ send(Socket, Status, Headers, Body) ->
     end,
     All = lists:keystore(<<"content-length">>, 1, Headers, {<<"content-length">>, Length}),
     Lines = [io_lib:format("~s: ~s\r\n", [K, V]) || {K, V} <- All],
-    Head = io_lib:format("HTTP/1.1 ~b ~s\r\nconnection: close\r\n", [Status, phrase(Status)]),
+    Connection = case get(keep_alive) of true -> "keep-alive"; _ -> "close" end,
+    Head = io_lib:format("HTTP/1.1 ~b ~s\r\nconnection: ~s\r\n", [Status, phrase(Status), Connection]),
     inet:setopts(Socket, [{packet, raw}]),
     gen_tcp:send(Socket, [Head, Lines, "\r\n", Body]).
 

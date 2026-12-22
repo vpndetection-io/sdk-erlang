@@ -64,18 +64,25 @@
 %% an application that retunes the default profile (a proxy, a different
 %% ipfamily, its own timeouts) does not silently reconfigure this client, and
 %% this client cannot reconfigure theirs. httpc options are per profile.
-%%
-%% The profile is deliberately left at httpc's own defaults. Its `max_sessions'
-%% of 2 does NOT throttle a batch: measured against a local origin, 32 requests
-%% at a concurrency of 16 peaked at 16 in flight and reused 16 connections,
-%% identically at `max_sessions' 2 and 16. The bound that matters is the one the
-%% batch dispatcher applies.
 -define(PROFILE, vpndetection_httpc).
+%% How many idle connections to one host are kept for the next request. Past it a
+%% request opens a connection of its own and closes it, so none ever waits.
+-define(IDLE_CONNECTIONS, 64).
 -define(BACKOFF_BASE_MS, 200).
 -define(BACKOFF_CAP_MS, 5000).
 -define(MAX_RETRY_AFTER_MS, 2147483647).
 
 %% @doc Start what the default transport needs.
+%%
+%% httpc queues up to five requests behind the one a kept connection is still
+%% answering, and keeps two connections a host. A lookup then waited for other
+%% callers' answers with its own `timeout_ms' running: eight at once on a client that
+%% had already made a request ran three at a time, and a download's transfer held the
+%% next one's until it ended. A length of 0 reuses a connection only once it is idle.
+%%
+%% An application may start the profile itself, to give it a proxy, so whichever of
+%% the two still holds httpc's own default is set on every start. Any other value
+%% is the application's, and stays.
 -spec ensure_ready() -> ok.
 ensure_ready() ->
     {ok, _} = application:ensure_all_started(inets),
@@ -83,6 +90,12 @@ ensure_ready() ->
     case inets:start(httpc, [{profile, ?PROFILE}]) of
         {ok, _} -> ok;
         {error, {already_started, _}} -> ok
+    end,
+    {ok, Held} = httpc:get_options([max_keep_alive_length, max_sessions], ?PROFILE),
+    Ours = [{max_keep_alive_length, 5, 0}, {max_sessions, 2, ?IDLE_CONNECTIONS}],
+    case [{Name, Value} || {Name, Default, Value} <- Ours, lists:member({Name, Default}, Held)] of
+        [] -> ok;
+        Options -> httpc:set_options(Options, ?PROFILE)
     end.
 
 %% @doc The default transport, closing over nothing.

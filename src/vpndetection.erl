@@ -803,9 +803,12 @@ key(Addr, Agent) -> {Addr, Agent}.
 
 batch(Client, Unique, Agents, Options, Concurrency) ->
     {Answered, Pending} = lists:foldl(fun(Ip, {Acc, Rest}) ->
-        case local(Client, Ip, maps:get(Ip, Agents, undefined)) of
+        case utf8(Ip) =:= Ip andalso local(Client, Ip, maps:get(Ip, Agents, undefined)) of
             {ok, Result} -> {Acc#{Ip => {ok, Result}}, Rest};
-            miss -> {Acc, [Ip | Rest]}
+            miss -> {Acc, [Ip | Rest]};
+            %% No JSON body can carry it, and it is no address: its own error, never
+            %% the error of the addresses sent beside it.
+            false -> {Acc#{Ip => refused(<<"'", (utf8(Ip))/binary, "' is not an IP address">>)}, Rest}
         end
     end, {#{}, []}, Unique),
     maps:merge(Answered, rounds(Client, lists:reverse(Pending), Agents, Options, Concurrency, #{})).
@@ -902,7 +905,7 @@ lookup_chunk(Client, Chunk, Agents, Options) ->
     Retries = maps:get(retries, Options, maps:get(retries, Client)),
     Payload = case maps:with(Chunk, Agents) of
         None when map_size(None) =:= 0 -> #{<<"ips">> => Chunk};
-        Sent -> #{<<"ips">> => Chunk, <<"user_agents">> => Sent}
+        Sent -> #{<<"ips">> => Chunk, <<"user_agents">> => maps:map(fun(_Ip, Agent) -> utf8(Agent) end, Sent)}
     end,
     Body = iolist_to_binary(json:encode(Payload)),
     case vpndetection_http:post_json(bound(Client, Options), <<"/batch">>, Body, Retries, chunk) of
@@ -916,6 +919,17 @@ lookup_chunk(Client, Chunk, Agents, Options) ->
 
 object(Value) when is_map(Value) -> Value;
 object(_) -> #{}.
+
+%% Text a JSON body can carry: each byte that is no UTF-8 becomes U+FFFD. A visitor
+%% writes any byte in a `User-Agent', and one such agent failed its whole chunk.
+utf8(Text) ->
+    case unicode:characters_to_binary(Text) of
+        Valid when is_binary(Valid) ->
+            Valid;
+        {_, Valid, Rest} ->
+            <<_, After/binary>> = iolist_to_binary(Rest),
+            <<Valid/binary, 16#FFFD/utf8, (utf8(After))/binary>>
+    end.
 
 %% Every address lands in exactly one of `results' and `errors'; an address in
 %% neither is the server breaking its own contract, and is reported as such

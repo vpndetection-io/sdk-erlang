@@ -62,10 +62,13 @@
     resproxy => detail(),
     dcproxy => detail(),
     mobproxy => detail(),
-    %% The ISP proxy's provider, the days it was listed and how sure the listing is:
-    %% `confidence' is `<<"high">>', `<<"medium">>' or `<<"low">>', or a value this
-    %% client was not built with, as served. On a paid plan; `#{}' when `is_ispproxy'
-    %% is false.
+    %% The ISP proxy's provider and the days it was listed. `provider' is the proxy
+    %% network's ID, an empty binary where unattributed, and the likely one below
+    %% `high' confidence. `confidence' is how sure we are that the address is an ISP
+    %% proxy: `<<"high">>' where we're sure, `<<"medium">>' where it likely is, and
+    %% `<<"low">>' where it may be, on evidence too weak to block it on alone; a value
+    %% this client was not built with comes through as served. On a paid plan; `#{}'
+    %% when `is_ispproxy' is false.
     ispproxy => detail(),
     pubproxy => detail(),
     carrier => detail(),

@@ -49,7 +49,7 @@ maps:get(is_hosting, Result).                    % true, on a plan that answers 
 maps:get(provider, maps:get(vpn, Result)).       % <<"nordvpn">>, on a plan that answers it
 maps:get(is_bot, Result).                        % whether a bot such as a crawler uses it, on a plan that answers it
 maps:get(is_ispproxy, Result).                   % whether it is an ISP proxy, on a plan that answers it
-maps:get(confidence, maps:get(ispproxy, Result)). % how sure the listing is, <<"high">>, <<"medium">> or <<"low">>, where is_ispproxy is true
+maps:get(confidence, maps:get(ispproxy, Result)). % how sure we are it is one, <<"high">>, <<"medium">> or <<"low">>, where is_ispproxy is true
 ```
 
 A detail map that is present but empty (`#{}`) means the flag above it is false. A populated one always carries every one of its keys.

@@ -135,7 +135,7 @@ new(Options) ->
 new(Options0, Known) ->
     Options = unset_dropped(Options0),
     case bad_option(Options) of
-        ok -> build(Options, Known);
+        ok -> warn_unset_client(Options0, build(Options, Known));
         {Name, Value, Message} -> {error, {bad_option, Name, Value, Message}}
     end.
 
@@ -694,6 +694,23 @@ unset_dropped(Options) ->
                     not ((Name =:= client orelse Name =:= base_url)
                          andalso (Value =:= undefined orelse Value =:= null orelse Value =:= nil))
                 end, Options).
+
+%% A `client' that was looked up and not found leaves the core to build its own, with
+%% no key unless one came beside it: every lookup then goes unauthenticated, so it is
+%% said once. Left out altogether, `client' says nothing, as ever.
+warn_unset_client(#{client := Unset} = Options, {ok, #{client := #{api_key := undefined}} = Core} = Built)
+  when Unset =:= undefined; Unset =:= null; Unset =:= nil ->
+    case maps:get(api_key, Options, undefined) of
+        undefined ->
+            _ = (maps:get(on_warn, Core))(<<"client is ", (atom_to_binary(Unset))/binary, ", so the middleware "
+                                            "built its own with no API key: pass the client you built, or set "
+                                            "api_key">>),
+            Built;
+        _Warned ->
+            Built
+    end;
+warn_unset_client(_Options, Built) ->
+    Built.
 
 %% An option's value, or its default when it is left out or unset.
 set(Name, Options, Default) ->

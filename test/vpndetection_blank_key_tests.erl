@@ -61,6 +61,19 @@ a_client_passed_in_warns_of_no_key_test() ->
     ?assertEqual([], seen(Warnings)),
     vpndetection_middleware:close(Core).
 
+%% A client that was looked up and not found: the core builds a keyless one of its own,
+%% which refuses nobody once its lookups are refused, so it says so once.
+an_unset_client_with_no_key_beside_it_warns_test_() ->
+    [{lists:flatten(io_lib:format("~0p", [Options])), fun() ->
+        Warnings = collector(),
+        {ok, Core} = vpndetection_middleware:new(Options#{on_warn => sink(Warnings)}),
+        ?assertEqual({Options, Want}, {Options, length(seen(Warnings))}),
+        [?assertMatch({0, _}, binary:match(Line, <<"client is ">>)) || Line <- seen(Warnings)],
+        vpndetection_middleware:close(Core)
+     end} || {Options, Want} <- [{#{client => undefined}, 1}, {#{client => null}, 1}, {#{client => nil}, 1},
+                                 {#{client => undefined, api_key => undefined}, 1},
+                                 {#{client => undefined, api_key => <<"k">>}, 0}]].
+
 %% `false' and `nil' keep their own words.
 the_false_and_nil_keys_still_name_their_variable_test_() ->
     [{atom_to_list(Key), fun() ->

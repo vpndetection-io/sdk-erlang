@@ -69,7 +69,8 @@ the_false_and_nil_keys_still_name_their_variable_test_() ->
         [Line] = seen(Warnings),
         ?assertNotEqual(nomatch, binary:match(Line, Mentions)),
         vpndetection_middleware:close(Core)
-     end} || {Key, Mentions} <- [{false, <<"os:getenv/1">>}, {nil, <<"System.get_env/1">>}]].
+     end} || {Key, Mentions} <- [{false, <<"os:getenv/1">>}, {nil, <<"System.get_env/1">>},
+                                {null, <<"JSON config">>}]].
 
 %%% ------------------------------------------------------------------- helpers
 

@@ -528,6 +528,10 @@ unset_key(#{api_key := nil}, _Client, OnWarn) ->
     _ = OnWarn(<<"api_key is nil, which Elixir's System.get_env/1 answers for an unset variable, so "
                  "no API key is set: create a free one at https://app.vpndetection.io">>),
     ok;
+unset_key(#{api_key := null}, _Client, OnWarn) ->
+    _ = OnWarn(<<"api_key is null, which is what an unset key in a JSON config decodes to, so no API "
+                 "key is set: create a free one at https://app.vpndetection.io">>),
+    ok;
 unset_key(#{api_key := Key}, #{api_key := undefined}, OnWarn) when Key =/= undefined ->
     _ = OnWarn(<<"api_key is empty or blank, which is what an unset variable interpolates to, so "
                  "no API key is set: create a free one at https://app.vpndetection.io">>),
@@ -663,7 +667,9 @@ client(Options) ->
         timeout_ms => set(timeout_ms, Options, ?DEFAULT_TIMEOUT_MS),
         retries => set(retries, Options, ?DEFAULT_RETRIES)
     },
-    Carried = maps:with([api_key, base_url], Options),
+    %% `null' is a config file's unset key, which the client takes for a value.
+    Carried = maps:filter(fun(Name, Value) -> {Name, Value} =/= {api_key, null} end,
+                          maps:with([api_key, base_url], Options)),
     try vpndetection:new(maps:merge(Base, Carried)) of
         Client ->
             {ok, Client, true}
@@ -675,14 +681,13 @@ client(Options) ->
             {error, {bad_option, retries, Value, <<"retries must be an integer of 0 or more">>}}
     end.
 
-%% A `client' or a `base_url' that is `undefined', `null' or `nil', and a `null'
-%% `api_key', are left out as if never written: each raised, at build or on every
-%% request. A `nil' or `undefined' key is the client's to read.
+%% A `client' or a `base_url' that is `undefined', `null' or `nil' is left out as if
+%% never written: each raised, at build or on every request. An unset `api_key' stays,
+%% for `unset_key/3' to warn of.
 unset_dropped(Options) ->
     maps:filter(fun(Name, Value) ->
-                    not (((Name =:= client orelse Name =:= base_url)
-                          andalso (Value =:= undefined orelse Value =:= null orelse Value =:= nil))
-                         orelse (Name =:= api_key andalso Value =:= null))
+                    not ((Name =:= client orelse Name =:= base_url)
+                         andalso (Value =:= undefined orelse Value =:= null orelse Value =:= nil))
                 end, Options).
 
 %% An option's value, or its default when it is left out or unset.

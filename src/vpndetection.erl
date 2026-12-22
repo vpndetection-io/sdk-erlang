@@ -320,7 +320,9 @@ lookup_batch(Client, Ips) ->
 %% sends them only when one of its addresses has one, keyed by the address as
 %% sent, so an IPv4-mapped address's agent is keyed by the IPv4 address it
 %% carries, and any other IPv6 address's by its canonical text. An address with
-%% none, or an empty one, is sent with none.
+%% none, or an empty one, is sent with none. Spellings of one address are one address
+%% and take one agent, the one given under its canonical text where there is one: look
+%% each agent up on its own with {@link lookup/3} to judge several from one address.
 -spec lookup_batch(client(), [address()], batch_options()) ->
     #{binary() => {ok, vpndetection_result:result()} | {error, vpndetection_error:error()}}.
 lookup_batch(Client, Ips, Options) ->

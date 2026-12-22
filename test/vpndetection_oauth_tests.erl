@@ -561,6 +561,24 @@ bounded(Fun) ->
         error(still_running_after_15s_which_is_a_loop_that_never_ends)
     end.
 
+%% A device built by hand may hold a fractional `expires_in'. No sleep takes a float, so
+%% the poll raised `timeout_value' at the deadline; it waits whole milliseconds.
+a_fractional_expiry_waits_whole_milliseconds_and_expires_test_() ->
+    [{lists:flatten(io_lib:format("~p", [ExpiresIn])), fun() ->
+        {Clock, Fake} = fake_clock(),
+        Http = fun(_) -> {ok, #{status => 400, headers => [],
+                                body => <<"{\"error\":\"authorization_pending\"}">>}} end,
+        Client = vpndetection:new(#{http => Http, retries => 0}),
+        Outcome = bounded(fun() ->
+            vpndetection:oauth_poll_device_token(Client, ?CLIENT_ID,
+                                                 #{device_code => <<"mo_dc_x">>, expires_in => ExpiresIn, interval => 1},
+                                                 #{clock => Fake})
+        end),
+        ?assertMatch({error, #{error_code := <<"expired_token">>}}, Outcome),
+        ?assertEqual(Waits, waits(Clock)),
+        [?assert(is_integer(Ms)) || Ms <- waits(Clock)]
+     end} || {ExpiresIn, Waits} <- [{0.5, [500]}, {1.5, [1000, 500]}, {2.0, [1000, 1000]}]].
+
 %% Replaces BOTH the poll's wait and its clock, so the waits are asserted exactly
 %% and cost nothing. Past ?WAIT_CAP waits it never answers, which parks a runaway
 %% poll where `bounded/1' ends it.

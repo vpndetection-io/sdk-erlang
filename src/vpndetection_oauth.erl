@@ -166,7 +166,8 @@ revoke(Client, ClientId, Token, Options) ->
     {ok, token_response()} | {error, vpndetection_error:error()}.
 poll_device_token(Client, ClientId, #{device_code := Code, expires_in := ExpiresIn} = Device, Options) ->
     {Wait, Now} = clock(Options),
-    Deadline = Now() + ExpiresIn * 1000,
+    %% Whole milliseconds, since a device built by hand may hold a float, which no sleep takes.
+    Deadline = Now() + trunc(ExpiresIn * 1000),
     poll(Client, ClientId, Code, Options, {Wait, Now, Deadline}, first_interval(Device)).
 
 poll(Client, ClientId, Code, Options, {Wait, Now, Deadline} = Clock, Interval) ->

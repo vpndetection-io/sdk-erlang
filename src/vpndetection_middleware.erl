@@ -132,7 +132,8 @@ new(Options) ->
 %% (`vpndetection_cowboy' passes `[on_blocked, skip]'), so they are no strays to
 %% warn of, and a misspelling of one is named with them as the nearest.
 -spec new(options(), [atom()]) -> {ok, core()} | {error, term()}.
-new(Options, Known) ->
+new(Options0, Known) ->
+    Options = unset_dropped(Options0),
     case bad_option(Options) of
         ok -> build(Options, Known);
         {Name, Value, Message} -> {error, {bad_option, Name, Value, Message}}
@@ -310,7 +311,7 @@ claim(#{allow_bots := true, agents := Agents}, Ip, View) ->
         undefined ->
             none;
         Value ->
-            claim_agent(Agents, Ip, empty_to_undefined(string:trim(iolist_to_binary(Value))))
+            claim_agent(Agents, Ip, empty_to_undefined(vpndetection_selectors:trim(Value)))
     end;
 claim(_Core, _Ip, _View) ->
     none.
@@ -335,7 +336,7 @@ claim_agent(Agents, Ip, Agent) ->
 address(Core, View) ->
     case vpndetection_selectors:resolve(maps:get(selector, Core), View) of
         undefined -> undefined;
-        Value -> empty_to_undefined(string:trim(iolist_to_binary(Value)))
+        Value -> empty_to_undefined(vpndetection_selectors:trim(Value))
     end.
 
 empty_to_undefined(<<>>) -> undefined;
@@ -673,6 +674,16 @@ client(Options) ->
         error:{badarg, {retries, Value}} ->
             {error, {bad_option, retries, Value, <<"retries must be an integer of 0 or more">>}}
     end.
+
+%% A `client' or a `base_url' that is `undefined', `null' or `nil', and a `null'
+%% `api_key', are left out as if never written: each raised, at build or on every
+%% request. A `nil' or `undefined' key is the client's to read.
+unset_dropped(Options) ->
+    maps:filter(fun(Name, Value) ->
+                    not (((Name =:= client orelse Name =:= base_url)
+                          andalso (Value =:= undefined orelse Value =:= null orelse Value =:= nil))
+                         orelse (Name =:= api_key andalso Value =:= null))
+                end, Options).
 
 %% An option's value, or its default when it is left out or unset.
 set(Name, Options, Default) ->

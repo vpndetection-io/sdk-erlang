@@ -5,7 +5,7 @@
 %% overlap and the PEAK number in flight is a measurement rather than a guess.
 -module(vpndetection_stub).
 
--export([start/1, start/2, stop/1, http/1, calls/1, peak/1, request/2]).
+-export([start/1, start/2, stop/1, http/1, calls/1, peak/1, request/2, answer/1]).
 
 %% Small enough that a canned body of any realistic size arrives in several
 %% pieces, so a sink that only ever handles one chunk fails here.
@@ -24,6 +24,10 @@ start(Routes, DelayMs) ->
 
 stop(Pid) ->
     ask(Pid, stop).
+
+%% @doc The least the API answers for an address.
+answer(Ip) ->
+    #{<<"ip">> => Ip, <<"is_vpn">> => false}.
 
 http(Pid) ->
     fun(Request) -> ?MODULE:request(Pid, Request) end.
@@ -139,9 +143,15 @@ batch_route(Routes, Body) ->
     end, {#{}, #{}}, Ips),
     #{status => 200, body => #{<<"results">> => Results, <<"errors">> => Errors}}.
 
+%% Bytes that are no UTF-8 stay escaped, a path no table has: the API answers
+%% `/%FF' its 400.
 path_of(Url) ->
-    #{path := Path} = uri_string:parse(Url),
-    uri_string:percent_decode(Path).
+    Path = maps:get(path, uri_string:parse(Url)),
+    try
+        uri_string:percent_decode(Path)
+    catch
+        throw:{error, invalid_utf8, _} -> Path
+    end.
 
 strip(<<"/", Rest/binary>>) -> Rest;
 strip(Path) -> Path.

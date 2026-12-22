@@ -11,7 +11,7 @@
 %% '''
 -module(vpndetection_selectors).
 
--export([framework_ip/0, xff/1, header/1, proxy_protocol/1, resolve/2]).
+-export([framework_ip/0, xff/1, header/1, proxy_protocol/1, resolve/2, trim/1]).
 
 -export_type([view/0, selector/0]).
 
@@ -56,7 +56,7 @@ xff(Depth) ->
             end,
         Chain = [
             E
-         || E <- [string:trim(P) || P <- binary:split(Raw, <<",">>, [global])], E =/= <<>>
+         || E <- [trim(P) || P <- binary:split(iolist_to_binary(Raw), <<",">>, [global])], E =/= <<>>
         ],
         case Chain of
             [] -> (maps:get(framework_ip, View))();
@@ -75,11 +75,31 @@ header(Name) ->
             undefined ->
                 (maps:get(framework_ip, View))();
             Value ->
-                case string:trim(Value) of
+                case trim(Value) of
                     <<>> -> (maps:get(framework_ip, View))();
                     Trimmed -> Trimmed
                 end
         end
+    end.
+
+%% @doc A header's value without the whitespace around it, byte by byte: a visitor
+%% writes these, and `string:trim/1' raises `badarg' on a byte that is no UTF-8,
+%% which failed the request.
+-spec trim(iodata()) -> binary().
+trim(Value) ->
+    trim_front(iolist_to_binary(Value)).
+
+trim_front(<<C, Rest/binary>>) when C =:= $\s; C >= $\t, C =< $\r ->
+    trim_front(Rest);
+trim_front(Value) ->
+    trim_back(Value).
+
+trim_back(<<>>) ->
+    <<>>;
+trim_back(Value) ->
+    case binary:last(Value) of
+        C when C =:= $\s; C >= $\t, C =< $\r -> trim_back(binary:part(Value, 0, byte_size(Value) - 1));
+        _ -> Value
     end.
 
 %% @doc The source address of a PROXY protocol header (v1 or v2), read only on a

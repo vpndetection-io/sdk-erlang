@@ -2,6 +2,18 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.3.3 - 2026-12-22
+
+### Fixes
+
+- Middleware: an unset client with no api_key beside it warns ([`dfa2c3b`](https://github.com/vpndetection-io/sdk-erlang/commit/dfa2c3b43edbae2c3f9fd9411f00df27b2a1effe))
+- Middleware: a visitor's text stays out of the log and the crawler record ([`31d85e5`](https://github.com/vpndetection-io/sdk-erlang/commit/31d85e56c007c8fc6f3b7bd9f4f6ce3a66812f2c))
+- Middleware: a null api_key warns that no key is set ([`f1d9c35`](https://github.com/vpndetection-io/sdk-erlang/commit/f1d9c35b5ed3790c0ccbaf88d6c735050a33335d))
+- Batch: bytes that are not UTF-8 fail no other address ([`97a37f2`](https://github.com/vpndetection-io/sdk-erlang/commit/97a37f25e2ad528ba91909ed04637ffea79cfb02))
+- Device poll: a fractional expires_in waits whole milliseconds ([`d1e0374`](https://github.com/vpndetection-io/sdk-erlang/commit/d1e03741120dec905905426e0f98cf128c2e917c))
+- A request never waits for another caller's answer ([`028d4be`](https://github.com/vpndetection-io/sdk-erlang/commit/028d4bedf34a55beffa3f5cc79a6e17cb9799dd9))
+- Middleware: a header that is not UTF-8 no longer fails the request ([`acedb14`](https://github.com/vpndetection-io/sdk-erlang/commit/acedb14a63bd0c00fdb2137dee37b05d9b36360e))
+
 ## 4.3.2 - 2026-12-22
 
 ### Features

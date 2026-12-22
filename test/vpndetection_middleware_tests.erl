@@ -130,6 +130,31 @@ a_private_client_address_warns_once_and_never_reaches_the_network_test() ->
     ?assertNotEqual(nomatch, binary:match(hd(seen(Warnings)), <<"not a public address">>)),
     vpndetection_stub:stop(Stub).
 
+%% A header the visitor writes can name a new private address on every request, so
+%% that warning is once per core, whatever the address. A warning of another kind
+%% still comes out after it.
+corpus_private_client_addresses_warn_once_however_many_there_are_test() ->
+    #{<<"ips">> := Ips, <<"warnings">> := Want} = corpus(<<"bogonWarning">>),
+    Warnings = collector(),
+    {Stub, Core} = serving(#{<<"is_vpn">> => true},
+                           #{ip_selector => vpndetection_selectors:header(<<"x-real-ip">>),
+                             block_condition => #{is_hosting => true},
+                             on_warn => sink(Warnings)}),
+    Evaluate = fun(Ip) ->
+        {ok, Found} = vpndetection_middleware:evaluate(Core, view(undefined, #{<<"x-real-ip">> => Ip})),
+        Found
+    end,
+
+    [?assertMatch(#{ip := Ip, result := #{is_bogon := true}}, Evaluate(Ip)) || Ip <- Ips],
+    ?assertEqual(Want, length(seen(Warnings))),
+    ?assertNotEqual(nomatch, binary:match(hd(seen(Warnings)), hd(Ips))),
+    ?assertEqual(0, vpndetection_stub:calls(Stub)),
+
+    Evaluate(?PUBLIC_IP),
+    ?assertEqual(Want + 1, length(seen(Warnings))),
+    ?assertNotEqual(nomatch, binary:match(lists:last(seen(Warnings)), <<"is_hosting">>)),
+    vpndetection_stub:stop(Stub).
+
 %% A killed cache answers every read as a miss, so each request costs a lookup:
 %% through 3.8.0 nothing said so (a core built in `start/2' links its cache to the
 %% application master, which ignores the exit).

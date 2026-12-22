@@ -462,7 +462,8 @@ maybe_warn_bogon(Core, Ip) ->
         false ->
             ok;
         true ->
-            warn(Core, <<
+            %% Once per core whatever the address, which a visitor can write.
+            warn(Core, not_public, <<
                 "resolved the client address as ",
                 Ip/binary,
                 ", which is not a public address. If this application runs behind a proxy or "
@@ -494,8 +495,14 @@ maybe_warn_dead_cache(_Core) ->
 %% module hands out a plain map with no process behind it, and a term written
 %% once and then only read is exactly what persistent_term is for. An ets table
 %% would need an owner to outlive every request, which a map cannot promise.
+%%
+%% A warning is once per text. One whose text holds what a visitor writes is once
+%% per `Kind' instead, or each new value would add a line and a term.
 warn(Core, Message) ->
-    Key = {?MODULE, maps:get(warned, Core), erlang:phash2(Message)},
+    warn(Core, erlang:phash2(Message), Message).
+
+warn(Core, Kind, Message) ->
+    Key = {?MODULE, maps:get(warned, Core), Kind},
     case persistent_term:get(Key, false) of
         true ->
             ok;

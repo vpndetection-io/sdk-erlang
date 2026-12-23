@@ -302,7 +302,7 @@ an_uncapped_batch_is_chunked_rather_than_refused_test() ->
     vpndetection_stub:stop(Stub).
 
 %% A per-entry failure carries no headers, so its 429 can only be a spent
-%% allowance, and a 500 is the server's; neither is retried per entry, because
+%% quota, and a 500 is the server's; neither is retried per entry, because
 %% retries belong to the call and the call succeeded.
 an_entry_error_is_classified_by_its_status_test() ->
     Name = <<"an-entry-error-is-classified-by-its-status">>,

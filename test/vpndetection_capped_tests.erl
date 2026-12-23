@@ -11,7 +11,7 @@
 -define(IP, <<"146.70.116.130">>).
 -define(MESSAGE, <<"the organization's quota is used up; this answer has the basics">>).
 
-%% What the API answers a key past its organization's allowance: the basics, no
+%% What the API answers a key past its organization's quota: the basics, no
 %% `is_vpn', no AS `type', and `cap_reached' true.
 capped(Ip) ->
     #{<<"ip">> => Ip, <<"is_relay">> => false, <<"is_tor">> => false, <<"relay">> => #{},

@@ -188,7 +188,7 @@ flaky(Socket, Counter) ->
         _ -> respond(Socket, <<"/dataset">>, <<>>, #{})
     end.
 
-%% A 429 with no `Retry-After': an allowance spent for the day, whatever is asked.
+%% A 429 with no `Retry-After': a quota spent until it resets, whatever is asked.
 spent(Socket, Message) ->
     send(Socket, 429, [{<<"content-type">>, <<"application/json">>}],
          iolist_to_binary(json:encode(#{<<"error">> => Message}))).

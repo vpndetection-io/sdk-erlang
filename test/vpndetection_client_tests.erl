@@ -106,7 +106,7 @@ a_429_is_retried_only_when_it_carries_retry_after_test_() ->
 
         Spent = vpndetection_stub:start(#{
             <<"1.1.1.1">> => #{status => 429,
-                               body => #{<<"error">> => <<"request allowance exceeded">>}}}),
+                               body => #{<<"error">> => <<"the quota is used until it resets">>}}}),
         Once = vpndetection:new(#{http => vpndetection_stub:http(Spent), cache => false,
                                   retries => 3}),
         ?assertMatch({error, #{kind := quota_exceeded}}, vpndetection:lookup(Once, <<"1.1.1.1">>)),
@@ -1075,14 +1075,15 @@ an_answer_without_is_vpn_reads_it_absent_test_() ->
             ?assertEqual(1, counters:get(Sent, 1))
          end} || Wrong <- [<<"null">>, <<"\"true\"">>, <<"1">>, <<"0">>, <<"[]">>, <<"{}">>]].
 
-%% A 429 with no Retry-After is a keyless lookup past its address's allowance for
-%% the day, and a free API key answers past it: never sent again, `quota_exceeded'
-%% with the API's own message, for the address lookup and for the batch's whole
+%% A 429 with no Retry-After is a keyless lookup past its address's quota, and a
+%% free API key answers past it: never sent again, `quota_exceeded' with the API's
+%% own message, its link whole, for the address lookup and for the batch's whole
 %% call. The origin counts what reaches it, so a retry cannot hide.
 a_429_without_retry_after_is_sent_once_and_keeps_the_apis_message_test_() ->
     {timeout, 30, fun() ->
-        Message = <<"lookups without an API key are used up for today; "
-                    "a free key answers on: https://app.vpndetection.io/auth/signup">>,
+        Message = <<"this address's quota without an API key is used until it resets; "
+                    "a free key answers on: https://app.vpndetection.io/auth/signup"
+                    "?utm_source=api&utm_medium=referral&utm_campaign=keyless-limit">>,
         Origin = vpndetection_origin:start(#{spent => Message}),
         Client = vpndetection:new(#{base_url => vpndetection_origin:base_url(Origin), retries => 3,
                                     cache => false, timeout_ms => 5000}),

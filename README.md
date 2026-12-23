@@ -131,7 +131,7 @@ defmodule ChatDoor do
 end
 ```
 
-`conn.remote_ip` is a tuple that `decide/1` takes as it is, but behind a proxy it's the proxy's address until you [put that right](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang). `answer.is_hosting` raises a `KeyError` when the field isn't there, and `answer[:is_hosting]` is `nil`. For Cowboy and `Plug.Cowboy` there is [a middleware](https://docs.vpndetection.io/integrations/cowboy?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang).
+`conn.remote_ip` is a tuple that `decide/1` takes as it is, but behind a proxy it's the proxy's address until you [put that right](https://docs.vpndetection.io/get-started/visitor-address?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang). `answer.is_hosting` raises a `KeyError` when the field isn't there, and `answer[:is_hosting]` is `nil`. For Cowboy and `Plug.Cowboy` there is [a middleware](https://docs.vpndetection.io/sdks/cowboy?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang).
 
 ## When no answer comes
 

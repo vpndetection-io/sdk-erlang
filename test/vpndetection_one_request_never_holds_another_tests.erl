@@ -56,6 +56,27 @@ a_profile_the_application_started_is_tuned_too_test_() ->
                              {[{max_keep_alive_length, 3}, {max_sessions, 8}],
                               [{max_keep_alive_length, 3}, {max_sessions, 8}]}]].
 
+%% From inets 9.8 an application can cap the connections a profile opens, and every
+%% later change to a profile keeping more idle ones than that is then refused, so the
+%% client keeps no more than the cap. Older inets has no cap.
+a_connection_cap_of_the_applications_is_never_passed_test() ->
+    _ = vpndetection:new(#{cache => false}),
+    Set = fun(Options) -> httpc:set_options(Options, vpndetection_httpc) end,
+    {ok, All} = httpc:get_options(all, vpndetection_httpc),
+    case proplists:is_defined(max_connections_open, All) of
+        true ->
+            ok = Set([{max_keep_alive_length, 5}, {max_sessions, 2}]),
+            ok = Set([{max_connections_open, 10}]),
+            _ = vpndetection:new(#{cache => false}),
+            {ok, Held} = httpc:get_options([max_keep_alive_length, max_sessions], vpndetection_httpc),
+            Later = Set([{pipeline_timeout, 0}]),
+            _ = Set([{max_connections_open, infinity}]),
+            _ = Set([{max_keep_alive_length, 0}, {max_sessions, 64}]),
+            ?assertEqual({ok, [{max_keep_alive_length, 0}, {max_sessions, 10}]}, {Later, lists:sort(Held)});
+        false ->
+            ok
+    end.
+
 %% A visitor writes any byte in a User-Agent. One that is no UTF-8 has no place in the
 %% batch's JSON body: it goes as U+FFFD, and every address is answered.
 an_agent_that_is_not_utf8_fails_no_address_test_() ->

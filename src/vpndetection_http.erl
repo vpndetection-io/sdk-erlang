@@ -85,6 +85,10 @@
 %% An application may start the profile itself, to give it a proxy, so whichever of
 %% the two still holds httpc's own default is set on every start. Any other value
 %% is the application's, and stays.
+%%
+%% From inets 9.8 `max_connections_open' caps a profile's connections, and every later
+%% `set_options' on one whose `max_sessions' is past the cap is refused, the
+%% application's own included, so no more than the cap is set.
 -spec ensure_ready() -> ok.
 ensure_ready() ->
     {ok, _} = application:ensure_all_started(inets),
@@ -93,8 +97,13 @@ ensure_ready() ->
         {ok, _} -> ok;
         {error, {already_started, _}} -> ok
     end,
-    {ok, Held} = httpc:get_options([max_keep_alive_length, max_sessions], ?PROFILE),
-    Ours = [{max_keep_alive_length, 5, 0}, {max_sessions, 2, ?IDLE_CONNECTIONS}],
+    %% `all', since inets older than the cap refuses to be asked for it by name.
+    {ok, Held} = httpc:get_options(all, ?PROFILE),
+    Idle = case proplists:get_value(max_connections_open, Held) of
+        Cap when is_integer(Cap) -> min(Cap, ?IDLE_CONNECTIONS);
+        _ -> ?IDLE_CONNECTIONS
+    end,
+    Ours = [{max_keep_alive_length, 5, 0}, {max_sessions, 2, Idle}],
     case [{Name, Value} || {Name, Default, Value} <- Ours, lists:member({Name, Default}, Held)] of
         [] -> ok;
         Options -> httpc:set_options(Options, ?PROFILE)

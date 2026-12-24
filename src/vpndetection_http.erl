@@ -334,16 +334,16 @@ refusal(Body) ->
         _:_ -> none
     end.
 
-%% @doc Fetch the `Location' of a redirect without following it.
+%% @doc Fetch the `Location' of a redirect without following it. A redirect with none,
+%% or an empty one, holds no link: the server's fault, retried.
 -spec get_redirect(map(), binary(), [{binary(), binary()}], non_neg_integer()) ->
     {ok, binary()} | {error, vpndetection_error:error()}.
 get_redirect(Client, Path, Query, Retries) ->
     with_retry(Client, api_request(Client, Path, Query), Retries, fun
         (#{status := Status, headers := Headers}) when Status >= 300, Status < 400 ->
             case lists:keyfind(<<"location">>, 1, Headers) of
-                {_, Location} -> {ok, Location};
-                false -> {error, #{kind => server_error, retryable => false, status => Status,
-                                   message => <<"redirect carried no Location header">>}}
+                {_, Location} when Location =/= <<>> -> {ok, Location};
+                _ -> {error, unreadable(Status, <<"redirect carried no Location header">>)}
             end;
         (#{status := Status}) when Status >= 200, Status < 300 ->
             {error, unreadable(Status, <<"expected a redirect to object storage">>)};

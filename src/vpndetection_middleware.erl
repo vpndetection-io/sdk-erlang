@@ -46,6 +46,10 @@
 -define(MAX_AGENTS_PER_ADDRESS, 4).
 -define(AGENTS_TTL_MS, 3600000).
 -define(AGENT_ADDRESSES, 10000).
+%% The API reads an agent's first 1,024 bytes. A longer one can make the lookup's URL too
+%% long to be served, so the lookup fails and the request passes a condition that should
+%% have refused it.
+-define(MAX_AGENT_BYTES, 1024).
 
 -type options() :: #{
     %% An existing client to use. Prefer this if you already hold one: two
@@ -71,7 +75,8 @@
     %% and never refuse a request whose answer's `user_agent' verdict is
     %% `verified', whatever the condition matches; the answer is still attached.
     %% Any other agent, an absent or an empty header sends none, since its verdict
-    %% could only be `not_bot'. One address is looked up with at most
+    %% could only be `not_bot'. No more than the first 1,024 bytes of an agent are
+    %% sent, all the API reads. One address is looked up with at most
     %% `max_agents_per_address()' crawler agents an hour: past those its lookup
     %% sends none, and a request passes as a crawler only where the answer's
     %% `bot' detail says `verified'. Off by default, so the cache holds one answer
@@ -311,7 +316,7 @@ claim(#{allow_bots := true, agents := Agents}, Ip, View) ->
         undefined ->
             none;
         Value ->
-            claim_agent(Agents, Ip, empty_to_undefined(vpndetection_selectors:trim(Value)))
+            claim_agent(Agents, Ip, empty_to_undefined(cut(vpndetection_selectors:trim(Value))))
     end;
 claim(_Core, _Ip, _View) ->
     none.
@@ -336,6 +341,21 @@ claim_agent(Agents, Ip, Agent) ->
                 past -> past
             end
     end.
+
+%% Cut between two characters: a UTF-8 continuation byte (10xxxxxx) never starts one, and
+%% no character has more than three of them.
+cut(Agent) when byte_size(Agent) =< ?MAX_AGENT_BYTES ->
+    Agent;
+cut(Agent) ->
+    binary:part(Agent, 0, boundary(Agent, ?MAX_AGENT_BYTES, 3)).
+
+boundary(Agent, At, Left) when Left > 0 ->
+    case binary:at(Agent, At) band 16#C0 of
+        16#80 -> boundary(Agent, At - 1, Left - 1);
+        _ -> At
+    end;
+boundary(_Agent, At, 0) ->
+    At.
 
 address(Core, View) ->
     case vpndetection_selectors:resolve(maps:get(selector, Core), View) of

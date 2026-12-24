@@ -17,9 +17,8 @@
 # ignored and the run fails with "No write key found for user. Be sure to
 # authenticate first with: rebar3 hex user auth".
 #
-# Every release needs the key. Unlike npm, PyPI, RubyGems and crates.io, hex.pm
-# publishes no OIDC/trusted-publishing path, so there is no credential-free
-# option to graduate to once the package exists.
+# Every release needs the key: hex.pm's OIDC publishing (Workload Identity) is
+# not used here, and it cannot make a package's first release.
 
 set -euo pipefail
 

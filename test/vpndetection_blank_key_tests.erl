@@ -50,7 +50,7 @@ a_key_stays_quiet_test_() ->
 
 a_padded_key_is_trimmed_and_still_sent_test() ->
     {ok, Core} = vpndetection_middleware:new(#{api_key => <<"  k\n">>, on_warn => fun(_) -> ok end}),
-    ?assertEqual(<<"k">>, maps:get(api_key, maps:get(client, Core))),
+    ?assertEqual(<<"k">>, (maps:get(api_key, maps:get(client, Core)))()),
     vpndetection_middleware:close(Core).
 
 %% The core reads no key when a client is passed in, so there is none to be blank.

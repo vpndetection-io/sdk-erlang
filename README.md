@@ -79,7 +79,7 @@ Add `#{id => chat_door, start => {chat_door, start_link, []}}` to your superviso
 
 The server only holds the client. Each lookup runs in the process of whoever is logging in, so a slow one keeps one person waiting. Send them through `gen_server:call/2` and they'd stand in line.
 
-**Don't make the client the server's state.** The key is in that map, and OTP prints the state when a server crashes, so the key would end up in your log. The shell prints it too, which is what the `ok` after `new/1` above is for.
+Printing the client never shows your key, so it can't reach your log through a crash report.
 
 The two options are for somebody who is waiting. Without them, a lookup gets three tries of up to 30 seconds each. And `new/1` says nothing about a variable that isn't set, where `os:getenv/1` gives you `false`, so check for that yourself.
 

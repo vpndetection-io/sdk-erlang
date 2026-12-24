@@ -52,7 +52,8 @@
 
 -opaque client() :: #{
     base_url := binary(),
-    api_key := binary() | undefined,
+    %% A fun, so that printing the client never shows the key.
+    api_key := fun(() -> binary()) | undefined,
     cache := vpndetection_cache:cache() | undefined,
     concurrency := pos_integer(),
     retries := non_neg_integer(),
@@ -118,7 +119,10 @@ new() ->
 %% that is not set, and `nil', Elixir's `System.get_env/1' answer for one. The key
 %% is trimmed, so one read from a file with its newline works; one still holding a
 %% control character raises `{badarg, {api_key, control_character}}', naming the
-%% cause and not the key.
+%% cause and not the key, and one that is no text raises `{badarg, {api_key,
+%% not_text}}', without it. The client holds the key as a fun, so printing a client,
+%% or the crash report of a process that keeps one as its state, never shows it, and
+%% a client kept while a newer version of the library is loaded still sends it.
 %%
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
@@ -1255,11 +1259,20 @@ cache(Options) ->
 api_key(Key) when Key =:= undefined; Key =:= false; Key =:= nil ->
     undefined;
 api_key(Key) ->
-    Trimmed = trim_blank(bin(Key)),
+    Trimmed = trim_blank(key_text(Key)),
     case {Trimmed, lists:any(fun(C) -> C < 32 orelse C =:= 127 end, binary_to_list(Trimmed))} of
         {<<>>, _} -> undefined;
-        {_, false} -> Trimmed;
+        {_, false} -> vpndetection_key:wrap(Trimmed);
         {_, true} -> erlang:error({badarg, {api_key, control_character}})
+    end.
+
+%% Refused here without the value: the `function_clause' or `badarg' of converting one that
+%% is no text carries it into the crash report.
+key_text(Key) ->
+    try
+        bin(Key)
+    catch
+        error:_ -> erlang:error({badarg, {api_key, not_text}})
     end.
 
 trim_blank(<<C, Rest/binary>>) when C =:= $\s; C >= $\t, C =< $\r ->

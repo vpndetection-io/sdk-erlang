@@ -29,7 +29,7 @@
 -export([oauth_register/2, oauth_register/3]).
 
 -export_type([client/0, options/0, address/0, lookup_options/0, call_options/0, batch_options/0,
-              downloads_options/0, download_options/0, format/0]).
+              downloads_options/0, download_url_options/0, download_options/0, format/0]).
 -export_type([oauth_options/0, device_authorization_options/0, authorization_url_options/0,
               register_options/0]).
 
@@ -89,6 +89,8 @@
 %% it, the build that is live. A build is kept 7 days; one pruned since is a
 %% `bad_request' with status 410, sent once.
 -type download_options() :: #{build => binary() | string()}.
+%% The link call also takes `timeout_ms'; a transfer runs as long as the file does.
+-type download_url_options() :: #{build => binary() | string(), timeout_ms => pos_integer() | infinity}.
 -type format() :: csvgz | mmdb.
 %% The same set at runtime, because `format()' checks nothing once compiled.
 -define(FORMATS, [csvgz, mmdb]).
@@ -442,18 +444,21 @@ downloads(Client, Options, Query) ->
 database_download_url(Client, Id, Format) ->
     database_download_url(Client, Id, Format, #{}).
 
-%% @doc {@link database_download_url/3}, for the `build' in `Options'.
--spec database_download_url(client(), binary() | string(), format(), download_options()) ->
+%% @doc {@link database_download_url/3}, for the `build' in `Options'. `timeout_ms'
+%% bounds each attempt of this call alone.
+-spec database_download_url(client(), binary() | string(), format(), download_url_options()) ->
     {ok, binary()} | {error, vpndetection_error:error()}.
 database_download_url(Client, Id, Format, Options) ->
-    case {format_name(Format), build_param(Options)} of
-        {{ok, Name}, {ok, Build}} ->
+    case {format_name(Format), build_param(Options), check_options(maps:with([timeout_ms], Options))} of
+        {{ok, Name}, {ok, Build}, ok} ->
             Query = [{<<"id">>, bin(Id)}, {<<"format">>, Name} | Build],
-            vpndetection_http:get_redirect(Client, <<"/api/v1/database/download">>, Query,
+            vpndetection_http:get_redirect(bound(Client, Options), <<"/api/v1/database/download">>, Query,
                                            maps:get(retries, Client));
-        {{error, Error}, _} ->
+        {{error, Error}, _, _} ->
             {error, Error};
-        {_, {error, Error}} ->
+        {_, {error, Error}, _} ->
+            {error, Error};
+        {_, _, {error, Error}} ->
             {error, Error}
     end.
 
@@ -467,7 +472,8 @@ database_download_url(Client, Id, Format, Options) ->
 %%
 %% The client's `timeout_ms' bounds the wait between chunks here rather than the
 %% whole transfer, because a deadline that suits a lookup is the wrong one for a
-%% gigabyte while a stalled transfer is stalled at any size.
+%% gigabyte while a stalled transfer is stalled at any size. So `Options' takes no
+%% `timeout_ms', and one given is a `bad_request' with nothing sent.
 -spec database_download(client(), binary() | string(), format(), binary() | string()) ->
     {ok, non_neg_integer()} | {error, vpndetection_error:error()}.
 database_download(Client, Id, Format, Path) ->
@@ -478,11 +484,16 @@ database_download(Client, Id, Format, Path) ->
                         download_options()) ->
     {ok, non_neg_integer()} | {error, vpndetection_error:error()}.
 database_download(Client, Id, Format, Path, Options) ->
-    Dest = bin(Path),
-    Partial = <<Dest/binary, ".part">>,
-    case file:open(Partial, [write, binary, raw]) of
-        {ok, Fd} -> to_file(Client, Id, Format, Options, Dest, Partial, Fd);
-        {error, Reason} -> {error, io_error(Partial, Reason)}
+    case check_transfer_options(Options) of
+        ok ->
+            Dest = bin(Path),
+            Partial = <<Dest/binary, ".part">>,
+            case file:open(Partial, [write, binary, raw]) of
+                {ok, Fd} -> to_file(Client, Id, Format, Options, Dest, Partial, Fd);
+                {error, Reason} -> {error, io_error(Partial, Reason)}
+            end;
+        {error, Error} ->
+            {error, Error}
     end.
 
 %% @doc Download one dataset file and hand back its bytes.
@@ -502,9 +513,14 @@ database_download_bytes(Client, Id, Format) ->
     {ok, binary()} | {error, vpndetection_error:error()}.
 database_download_bytes(Client, Id, Format, Options) ->
     Sink = #{fold => fun(Chunk, Chunks) -> {ok, [Chunk | Chunks]} end, acc => []},
-    case transfer(Client, Id, Format, Options, Sink) of
-        {ok, #{acc := Chunks}} -> {ok, iolist_to_binary(lists:reverse(Chunks))};
-        {error, Error} -> {error, Error}
+    case check_transfer_options(Options) of
+        ok ->
+            case transfer(Client, Id, Format, Options, Sink) of
+                {ok, #{acc := Chunks}} -> {ok, iolist_to_binary(lists:reverse(Chunks))};
+                {error, Error} -> {error, Error}
+            end;
+        {error, Error} ->
+            {error, Error}
     end.
 
 -spec oauth_metadata(client()) ->
@@ -1186,6 +1202,17 @@ carried(Ip) ->
     case vpndetection_bogon:is_bogon(Unmapped) of
         true -> Unmapped;
         false -> vpndetection_bogon:canonical(Unmapped)
+    end.
+
+%% A transfer refuses a `timeout_ms' rather than spending it on the link call alone,
+%% where a caller would read it as bounding the transfer, which nothing does; and a
+%% bad `build' before a `.part' file is opened.
+check_transfer_options(#{timeout_ms := _}) ->
+    refused(<<"a transfer takes no timeout_ms: it runs as long as the file does">>);
+check_transfer_options(Options) ->
+    case build_param(Options) of
+        {ok, _} -> ok;
+        {error, Error} -> {error, Error}
     end.
 
 %% The build query parameter, none for the live build. A build that is not a

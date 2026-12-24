@@ -243,7 +243,7 @@ is_relay(Relays, Address) ->
         end.
 ```
 
-Refresh it daily, and build the new table before you delete the old one. Do that in the process that holds the client, because an ETS table dies with its owner as well. The download writes to `Path` with `.part` on the end and renames it when it's whole. There, `timeout_ms` is the longest wait between two pieces of the file.
+Refresh it daily, and build the new table before you delete the old one. Do that in the process that holds the client, because an ETS table dies with its owner as well. The download writes to `Path` with `.part` on the end and renames it when it's whole. There, the client's `timeout_ms` is the longest wait between two pieces of the file.
 
 `database_download_url/3` gives you the link alone, which soon expires. `database_list/1` has every database, with a `<<"standing">>` of `<<"licensed">>` on the ones you may fetch, and [an evaluation](https://vpndetection.io/contact?purpose=evaluation&subject=Evaluation+license&utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang) gets you a look at the rest. `database_download/5` takes the `build` that one of our webhooks names, for up to seven days. `database_downloads/1` lists the last 50 times someone tried to fetch a file, refusals included, and `database_downloads/2` takes a `limit` of up to 200. [The database API](https://docs.vpndetection.io/integrations/database-api?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang) and [the formats](https://docs.vpndetection.io/database/formats?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang) have the details.
 

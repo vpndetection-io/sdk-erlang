@@ -118,10 +118,11 @@ a_nested_condition_on_members_warns_nothing_test_() ->
         vpndetection_middleware:close(Core)
      end} || Condition <- Right].
 
-%% Every condition the shared corpus holds is a right one.
+%% Every condition the shared corpus holds is a right one, but the one it writes to be wrong.
 every_corpus_condition_warns_nothing_of_a_bound_test_() ->
     Cases = [{binary_to_list(Name), Condition}
-             || #{<<"name">> := Name, <<"condition">> := Condition} <- corpus(<<"conditions">>)]
+             || #{<<"name">> := Name, <<"condition">> := Condition} <- corpus(<<"conditions">>),
+                Name =/= <<"misspelled-bound-operator">>]
         ++ [{binary_to_list(Section), maps:get(<<"condition">>, corpus(Section))}
             || Section <- [<<"capped">>, <<"quotaSpent">>]],
     ?assert(length(Cases) > 40),
@@ -136,7 +137,7 @@ every_corpus_condition_warns_nothing_of_a_bound_test_() ->
 no_member_the_api_serves_is_taken_for_an_operator_test() ->
     {ok, Raw} = file:read_file(testdata_path()),
     Corpus = json:decode(Raw),
-    Keys = lists:usort(keys(maps:get(<<"lookup">>, Corpus)) ++ keys(maps:get(<<"middleware">>, Corpus))),
+    Keys = lists:usort(lists:append([keys(Body) || Body <- bodies(Corpus)])),
     ?assert(length(Keys) > 50),
     [begin
          {{ok, Core}, Warnings} = build(#{member => #{Key => true}}),
@@ -155,6 +156,16 @@ build(Condition) ->
 text(Key) when is_atom(Key) -> atom_to_binary(Key);
 text(Key) when is_binary(Key) -> Key;
 text(Key) when is_list(Key) -> list_to_binary(Key).
+
+%% Every answer the corpus serves.
+bodies(#{<<"body">> := Body} = Map) ->
+    [Body | lists:append([bodies(Value) || Value <- maps:values(maps:remove(<<"body">>, Map))])];
+bodies(Map) when is_map(Map) ->
+    lists:append([bodies(Value) || Value <- maps:values(Map)]);
+bodies(List) when is_list(List) ->
+    lists:append([bodies(Value) || Value <- List]);
+bodies(_) ->
+    [].
 
 %% Every object key in a decoded body, at every depth.
 keys(Map) when is_map(Map) ->

@@ -45,7 +45,10 @@ matches(Condition, Result) ->
     lists:any(fun(One) -> matches_object(One, Raw) end, wrap(Condition)).
 
 %% @doc The members a condition names that this answer did not carry: a top-level
-%% member, or one inside an object every plan gets, by its path (`asn.type').
+%% member, or one inside an object every plan gets, by its path (`asn.type'). Each
+%% term of a condition nested in a number, a string or a flag is one too: a
+%% misspelled bound operator reads as such a condition, and is reported by its path
+%% (`resproxy.hits.gtee').
 %%
 %% A field your plan does not include is absent rather than false, so a condition
 %% naming one can never match and the block would silently never fire. An empty
@@ -87,6 +90,13 @@ descend(Want, {ok, Got}, Path, Missing) when is_map(Want), is_map(Got), map_size
     case is_bound(Want) of
         true -> Missing;
         false -> collect_missing(Want, Got, <<Path/binary, ".">>, Missing)
+    end;
+%% A number, a string or a flag holds no members, so every term nested in one is missing.
+descend(Want, {ok, Got}, Path, Missing) when is_map(Want),
+                                             is_number(Got) orelse is_binary(Got) orelse is_boolean(Got) ->
+    case is_bound(Want) of
+        true -> Missing;
+        false -> collect_missing(Want, #{}, <<Path/binary, ".">>, Missing)
     end;
 descend(_Want, {ok, _Got}, _Path, Missing) ->
     Missing.

@@ -170,6 +170,18 @@ the_private_address_warning_leaves_out_a_zone_test() ->
     ?assertEqual(0, vpndetection_stub:calls(Stub)),
     vpndetection_stub:stop(Stub).
 
+corpus_the_private_address_warning_names_no_part_of_a_zone_test() ->
+    #{<<"zoned">> := #{<<"ip">> := Zoned, <<"names">> := Named}} = corpus(<<"bogonWarning">>),
+    Warnings = collector(),
+    {Stub, Core} = serving(#{}, #{ip_selector => vpndetection_selectors:header(<<"x-real-ip">>),
+                                  on_warn => sink(Warnings)}),
+    {ok, _} = vpndetection_middleware:evaluate(Core, view(undefined, #{<<"x-real-ip">> => Zoned})),
+    [Warning] = seen(Warnings),
+    ?assertNotEqual(nomatch, binary:match(Warning, <<"as ", Named/binary, ", which is not a public address">>)),
+    ?assertEqual(nomatch, binary:match(Warning, <<"forged">>)),
+    ?assertEqual(nomatch, binary:match(Warning, <<27>>)),
+    vpndetection_stub:stop(Stub).
+
 %% A killed cache answers every read as a miss, so each request costs a lookup:
 %% through 3.8.0 nothing said so (a core built in `start/2' links its cache to the
 %% application master, which ignores the exit).

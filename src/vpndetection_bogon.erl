@@ -14,14 +14,15 @@
 %%
 %% Anything that is not a well-formed address is `false': the API decides what
 %% counts as an address, and answering `true' here would swallow the 400 that
-%% tells the caller their input was wrong.
+%% tells the caller their input was wrong. So it is read strictly: `9009', `10.1',
+%% `0x0a.0.0.1' and `+10.0.0.1' are none.
 -spec is_bogon(binary() | string()) -> boolean().
 is_bogon(Ip) when is_binary(Ip) ->
     is_bogon(binary_to_list(Ip));
 is_bogon(Ip) when is_list(Ip) ->
     {V4, V6} = ranges(),
     %% An IPv4-mapped address is judged as the IPv4 address it carries.
-    case inet:parse_address(unzoned(Ip)) of
+    case strict(unzoned(Ip)) of
         {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> in_any(to_int(v4_of(Hi, Lo), 8), V4);
         {ok, Addr} when tuple_size(Addr) =:= 4 -> in_any(to_int(Addr, 8), V4);
         {ok, Addr} when tuple_size(Addr) =:= 8 -> in_any(to_int(Addr, 16), V6);
@@ -87,7 +88,7 @@ canonical(Ip) when is_binary(Ip) ->
 -spec public(binary()) -> binary() | undefined.
 public(Ip) ->
     Address = unzoned(Ip),
-    case inet:parse_address(binary_to_list(Address)) of
+    case strict(binary_to_list(Address)) of
         {ok, Parsed} ->
             case is_bogon(Address) of
                 true -> undefined;
@@ -96,6 +97,14 @@ public(Ip) ->
             end;
         {error, _} ->
             undefined
+    end.
+
+%% `inet:parse_address/1' also reads `9009', `10.1' and `0x0a.0.0.1' as IPv4, and
+%% `inet:parse_strict_address/1' still reads a signed part (`+10.0.0.1').
+strict(Ip) ->
+    case lists:any(fun(C) -> C =:= $+ orelse C =:= $- end, Ip) of
+        true -> {error, einval};
+        false -> inet:parse_strict_address(Ip)
     end.
 
 ipv6_text(Addr) ->

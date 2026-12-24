@@ -16,6 +16,14 @@ is_bogon_is_on_the_client_and_agrees_with_the_standalone_export_test() ->
     ?assert(vpndetection:is_bogon(Client, <<"192.168.1.1">>)),
     ?assertNot(vpndetection:is_bogon(Client, "1.1.1.1")).
 
+%% `inet' reads a bare number, two octets and a signed octet as an IPv4 address, and the
+%% API reads none of them as one, so none is answered or counted here as an address.
+text_the_api_reads_as_no_address_is_no_bogon_and_no_public_address_test_() ->
+    [{binary_to_list(Ip), fun() ->
+        ?assertNot(vpndetection:is_bogon(Ip)),
+        ?assertEqual(undefined, vpndetection_bogon:public(Ip))
+     end} || Ip <- [<<"9009">>, <<"10.1">>, <<"+10.0.0.1">>, <<"10.0.0.+1">>, <<"-0.0.0.1">>]].
+
 %% Asserting the PEAK is the only way to tell a real limit from an option that
 %% was accepted and ignored.
 batch_concurrency_is_configurable_per_call_test() ->

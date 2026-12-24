@@ -38,7 +38,7 @@ a_request_repeats_no_warning_test() ->
     ?assertEqual(1, length([L || L <- seen(Warnings), binary:match(L, <<"api_key">>) =/= nomatch])),
     vpndetection_middleware:close(Core).
 
-%% What is a key stays quiet, padded or not, and so does leaving it out, as ever.
+%% What is a key stays quiet, padded or not.
 a_key_stays_quiet_test_() ->
     [{lists:flatten(io_lib:format("~0p", [Options])), fun() ->
         Warnings = collector(),
@@ -46,7 +46,7 @@ a_key_stays_quiet_test_() ->
         ?assertEqual([], seen(Warnings)),
         vpndetection_middleware:close(Core)
      end} || Options <- [#{api_key => <<"k">>}, #{api_key => "k"}, #{api_key => <<" k\n">>},
-                         #{api_key => " k "}, #{}]].
+                         #{api_key => " k "}]].
 
 a_padded_key_is_trimmed_and_still_sent_test() ->
     {ok, Core} = vpndetection_middleware:new(#{api_key => <<"  k\n">>, on_warn => fun(_) -> ok end}),

@@ -510,8 +510,9 @@ a_capped_lookup_attaches_nothing_with_no_condition_test() ->
     vpndetection_stub:stop(Stub).
 
 %% Many capped requests log once in the minute, naming no figure and no plan; an
-%% uncapped request, a failure that is no cap and a bogon log nothing; and a
-%% minute later the next capped one logs again.
+%% uncapped request and a bogon log nothing, and a failure that is no cap writes a
+%% line of its own that is not the quota's; and a minute later the next capped one
+%% logs again.
 a_capped_lookup_logs_at_most_once_a_minute_per_core_test() ->
     Capped = vpndetection_stub:start(#{?PUBLIC_IP => #{body => capped_body()}}),
     Full = vpndetection_stub:start(#{?PUBLIC_IP => #{body => #{<<"ip">> => ?PUBLIC_IP, <<"is_vpn">> => true,
@@ -534,7 +535,9 @@ a_capped_lookup_logs_at_most_once_a_minute_per_core_test() ->
     {ok, Private} = core(Capped, #{ip_selector => fixed(<<"10.0.0.7">>), block_condition => #{is_vpn => true},
                                    on_warn => fun(_) -> ok end}),
     ?assertMatch({ok, #{blocked := false}}, vpndetection_middleware:evaluate(Private, view(undefined, #{}))),
-    ?assertEqual([], logged()),
+    [{warning, Passing}] = logged(),
+    ?assertNotEqual(nomatch, binary:match(Passing, <<"server_error">>)),
+    ?assertEqual(nomatch, binary:match(Passing, <<"quota">>)),
 
     %% A core of its own has its own minute.
     {ok, Other} = core(Capped, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
@@ -661,8 +664,9 @@ a_capped_answer_and_a_spent_quota_share_one_minute_test() ->
     vpndetection_stub:stop(Stub).
 
 %% A failure that is no spent quota never writes the line: a 429 that carries a Retry-After
-%% is a rate limit, and the rest are a server error, a refused key and a bad request.
-a_failure_that_is_no_spent_quota_logs_nothing_test_() ->
+%% is a rate limit, and the rest are a server error, a refused key and a bad request. All but
+%% the bad request have a line of their own, which says nothing of a quota.
+a_failure_that_is_no_spent_quota_writes_no_quota_line_test_() ->
     Failures = [{<<"a rate limit">>, 429, #{<<"Retry-After">> => <<"30">>}, rate_limited},
                 {<<"a server error">>, 500, #{}, server_error},
                 {<<"a refused key">>, 401, #{}, unauthorized},
@@ -675,7 +679,9 @@ a_failure_that_is_no_spent_quota_logs_nothing_test_() ->
         {ok, Core} = core(Stub, #{ip_selector => fixed(?PUBLIC_IP), block_condition => #{is_vpn => true}}),
         [?assertMatch({ok, #{error := #{kind := Kind}}}, vpndetection_middleware:evaluate(Core, view(undefined, #{})))
          || _ <- lists:seq(1, 3)],
-        ?assertEqual([], logged()),
+        Lines = logged(),
+        ?assertEqual(case Kind of bad_request -> 0; _ -> 1 end, length(Lines)),
+        ?assertEqual([], [Line || {_, Line} <- Lines, binary:match(Line, <<"quota">>) =/= nomatch]),
         logger:remove_handler(Handler),
         vpndetection_stub:stop(Stub)
      end} || {Name, Status, Headers, Kind} <- Failures].

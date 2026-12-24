@@ -121,7 +121,7 @@ a_full_correct_option_set_warns_nothing_through_the_logger_test() ->
     ?assertEqual([], Logged),
     vpndetection_middleware:close(Core).
 
-no_options_at_all_warn_nothing_test() ->
+a_key_alone_warns_nothing_test() ->
     {{ok, Core}, Logged} = build(#{}),
     ?assertEqual([], Logged),
     vpndetection_middleware:close(Core).
@@ -161,10 +161,11 @@ a_refused_option_still_refuses_test() ->
 
 %%% ------------------------------------------------------------- helpers
 
-%% What `new/1' answers and what it logged at the default `on_warn'.
+%% What `new/1' answers and what it logged at the default `on_warn'. A key is set, so
+%% that the warning of none is no part of what is read here.
 build(Options) ->
     Handler = log_to_self(),
-    Result = vpndetection_middleware:new(Options),
+    Result = vpndetection_middleware:new(maps:merge(#{api_key => <<"k">>}, Options)),
     Logged = logged(),
     ok = logger:remove_handler(Handler),
     {Result, Logged}.

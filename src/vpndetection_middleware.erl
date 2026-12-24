@@ -32,10 +32,11 @@
 %% share letters by chance, and `fail_open' is no `fail_closed'.
 -define(SUGGEST_AT, 0.9).
 
-%% A spent quota, a 429 or a capped answer, is logged at most this often per core,
-%% however many requests it refuses, so a site past its quota hears of it without a
-%% log line per hit.
--define(CAPPED_LOG_MS, 60000).
+%% A failed lookup is let through, so it is said: a spent quota (a 429 or a capped
+%% answer), a refused key, or a failure that passes by itself. Each fails request after
+%% request until something changes, so each of the three is logged at most this often
+%% per core, and a site hears of it without a log line per hit.
+-define(LOG_MS, 60000).
 -define(CAPPED_MESSAGE,
         <<"vpndetection: quota_exceeded: this organization's quota is spent, so requests "
           "pass unclassified unless fail_closed refuses them">>).
@@ -70,6 +71,11 @@
     %% What to block on. Leave it out to only enrich the request.
     block_condition => vpndetection_condition:conditions(),
     %% Block when the lookup itself fails. Our outage should not become yours.
+    %% Either way a failed lookup is logged by its kind, each at most once a minute:
+    %% a refused key (`unauthorized', `forbidden') and a spent quota with
+    %% logger:error/1, and a failure that passes by itself (`network',
+    %% `server_error', `rate_limited') through `on_warn'. A `bad_request', which a
+    %% visitor can cause, is not logged.
     fail_closed => boolean(),
     %% Send the request's own User-Agent with its lookup when it names a crawler,
     %% and never refuse a request whose answer's `user_agent' verdict is
@@ -113,9 +119,11 @@
     on_missing_field := warn | error | ignore,
     on_warn := fun((binary()) -> any()),
     warned := reference(),
-    %% When a capped lookup was last logged, in milliseconds since the VM started
-    %% plus one; 0 before the first.
-    capped_logged := atomics:atomics_ref()
+    %% When a spent quota, a refused key and a passing failure were last logged, in
+    %% milliseconds since the VM started plus one; 0 before the first.
+    capped_logged := atomics:atomics_ref(),
+    refused_logged := atomics:atomics_ref(),
+    failed_logged := atomics:atomics_ref()
 }.
 
 %% @doc Build a core, refusing a condition that constrains nothing and an
@@ -140,7 +148,7 @@ new(Options) ->
 new(Options0, Known) ->
     Options = unset_dropped(Options0),
     case bad_option(Options) of
-        ok -> warn_unset_client(Options0, build(Options, Known));
+        ok -> warn_no_key(Options0, build(Options, Known));
         {Name, Value, Message} -> {error, {bad_option, Name, Value, Message}}
     end.
 
@@ -218,7 +226,9 @@ core(Options, Known, Condition, Client, Owns) ->
         on_missing_field => maps:get(on_missing_field, Options, warn),
         on_warn => OnWarn,
         warned => make_ref(),
-        capped_logged => atomics:new(1, [])
+        capped_logged => atomics:new(1, []),
+        refused_logged => atomics:new(1, []),
+        failed_logged => atomics:new(1, [])
     }}.
 
 %% @doc Whether a condition was configured at all.
@@ -279,10 +289,12 @@ crawler_pattern() ->
 %% A failed LOOKUP is not an error here: it lands on the `error' key and the
 %% request is let through, a spent quota's `quota_exceeded' (the 429, or an answer with
 %% `cap_reached' true, if one ever comes) among them: nothing is attached, no condition
-%% is evaluated, `fail_closed' refuses it as it refuses any failed lookup, and it is
-%% logged at error level, naming `quota_exceeded', at most once a minute per core. What CAN fail is a misconfiguration - a condition
-%% naming a member the plan does not serve, or `allow_bots' sending an agent
-%% that is answered no verdict, with `on_missing_field' set to `error'.
+%% is evaluated, and `fail_closed' refuses it as it refuses any failed lookup. A spent
+%% quota and a refused key are logged at error level and a network failure, a server
+%% fault or a rate limit as a warning, each naming its kind, at most once a minute per
+%% core. What CAN fail is a misconfiguration - a condition naming a member the plan
+%% does not serve, or `allow_bots' sending an agent that is answered no verdict, with
+%% `on_missing_field' set to `error'.
 -spec evaluate(core(), vpndetection_selectors:view()) ->
     {ok, lookup()} | {error, {missing_members, [binary()], binary()}}.
 evaluate(Core, View) ->
@@ -397,24 +409,55 @@ failed(Core, #{kind := quota_exceeded, result := _} = Error) ->
 failed(Core, #{kind := quota_exceeded} = Error) ->
     log_capped(Core),
     Error;
-failed(_Core, Error) ->
+failed(Core, #{kind := Kind} = Error) ->
+    log_failed(Core, Kind),
     Error.
 
-%% The first capped lookup logs, and the next one a minute later. `compare_exchange'
-%% lets one of several requests arriving together win the slot.
 log_capped(#{capped_logged := Logged}) ->
+    case due(Logged) of
+        true -> logger:error(?CAPPED_MESSAGE);
+        false -> ok
+    end.
+
+%% A line names the kind and what became of the request, and nothing else, since a
+%% message, an address or a header could hold anything. A refused key stays refused
+%% until someone acts, so it is an error, and the rest pass by themselves. A
+%% `bad_request' is not logged, since a visitor can cause one.
+log_failed(#{refused_logged := Logged} = Core, Kind)
+  when Kind =:= unauthorized; Kind =:= forbidden ->
+    case due(Logged) of
+        true ->
+            logger:error(<<"vpndetection: ", (atom_to_binary(Kind))/binary, ": the API refused this API "
+                           "key, so requests are not being checked. This one was ", (outcome(Core))/binary,
+                           ", with nothing attached. Set a key that works (logged at most once a minute).">>);
+        false ->
+            ok
+    end;
+log_failed(#{failed_logged := Logged, on_warn := OnWarn} = Core, Kind)
+  when Kind =:= network; Kind =:= server_error; Kind =:= rate_limited ->
+    case due(Logged) of
+        true ->
+            _ = OnWarn(<<"vpndetection: ", (atom_to_binary(Kind))/binary, ": a lookup failed, so this "
+                         "request was ", (outcome(Core))/binary, " without being checked (logged at most "
+                         "once a minute).">>),
+            ok;
+        false ->
+            ok
+    end;
+log_failed(_Core, _Kind) ->
+    ok.
+
+outcome(#{fail_closed := true}) -> <<"refused">>;
+outcome(#{fail_closed := false}) -> <<"let through">>.
+
+%% Whether a line's minute has passed, taking it if so. `compare_exchange' lets one
+%% of several requests arriving together win it.
+due(Logged) ->
     Now = erlang:convert_time_unit(erlang:monotonic_time() - erlang:system_info(start_time),
                                    native, millisecond) + 1,
     Last = atomics:get(Logged, 1),
-    case Last =:= 0 orelse Now - Last >= ?CAPPED_LOG_MS of
-        true ->
-            case atomics:compare_exchange(Logged, 1, Last, Now) of
-                ok -> logger:error(?CAPPED_MESSAGE);
-                _ -> ok
-            end;
-        false ->
-            ok
-    end.
+    (Last =:= 0 orelse Now - Last >= ?LOG_MS)
+        andalso atomics:compare_exchange(Logged, 1, Last, Now) =:= ok.
 
 decide(#{condition := undefined}, Ip, _Claim, Result) ->
     {ok, #{blocked => false, ip => Ip, result => Result, error => undefined}};
@@ -546,20 +589,24 @@ warn(Core, Kind, Message) ->
 unset_key(#{client := _}, _Client, _OnWarn) ->
     ok;
 unset_key(#{api_key := false}, _Client, OnWarn) ->
-    _ = OnWarn(<<"api_key is false, which os:getenv/1 answers for an unset variable, so no API key "
-                 "is set: create a free one at https://app.vpndetection.io">>),
+    _ = OnWarn(<<"api_key is false, which os:getenv/1 answers for an unset variable, so no API key is "
+                 "set and a block_condition may never match: create a free one at "
+                 "https://app.vpndetection.io">>),
     ok;
 unset_key(#{api_key := nil}, _Client, OnWarn) ->
-    _ = OnWarn(<<"api_key is nil, which Elixir's System.get_env/1 answers for an unset variable, so "
-                 "no API key is set: create a free one at https://app.vpndetection.io">>),
+    _ = OnWarn(<<"api_key is nil, which Elixir's System.get_env/1 answers for an unset variable, so no "
+                 "API key is set and a block_condition may never match: create a free one at "
+                 "https://app.vpndetection.io">>),
     ok;
 unset_key(#{api_key := null}, _Client, OnWarn) ->
-    _ = OnWarn(<<"api_key is null, which is what an unset key in a JSON config decodes to, so no API "
-                 "key is set: create a free one at https://app.vpndetection.io">>),
+    _ = OnWarn(<<"api_key is null, which is what an unset key in a JSON config decodes to, so no API key "
+                 "is set and a block_condition may never match: create a free one at "
+                 "https://app.vpndetection.io">>),
     ok;
 unset_key(#{api_key := Key}, #{api_key := undefined}, OnWarn) when Key =/= undefined ->
-    _ = OnWarn(<<"api_key is empty or blank, which is what an unset variable interpolates to, so "
-                 "no API key is set: create a free one at https://app.vpndetection.io">>),
+    _ = OnWarn(<<"api_key is empty or blank, which is what an unset variable interpolates to, so no API "
+                 "key is set and a block_condition may never match: create a free one at "
+                 "https://app.vpndetection.io">>),
     ok;
 unset_key(_Options, _Client, _OnWarn) ->
     ok.
@@ -715,21 +762,36 @@ unset_dropped(Options) ->
                          andalso (Value =:= undefined orelse Value =:= null orelse Value =:= nil))
                 end, Options).
 
-%% A `client' that was looked up and not found leaves the core to build its own, with
-%% no key unless one came beside it: every lookup then goes unauthenticated, so it is
-%% said once. Left out altogether, `client' says nothing, as ever.
-warn_unset_client(#{client := Unset} = Options, {ok, #{client := #{api_key := undefined}} = Core} = Built)
+%% A core built with no key and no client of the caller's has nothing to say which plan
+%% it is on, and an unset variable reads the same as a key left out, so it is said once.
+%% `false', `nil', `null' and a blank key have their own lines (`unset_key/3'). A
+%% `client' that was looked up and not found leaves the core to build its own the same
+%% way, and says that instead.
+warn_no_key(#{client := Unset} = Options, {ok, #{client := #{api_key := undefined}} = Core} = Built)
   when Unset =:= undefined; Unset =:= null; Unset =:= nil ->
     case maps:get(api_key, Options, undefined) of
         undefined ->
             _ = (maps:get(on_warn, Core))(<<"client is ", (atom_to_binary(Unset))/binary, ", so the middleware "
-                                            "built its own with no API key: pass the client you built, or set "
-                                            "api_key">>),
+                                            "built its own with no API key, and a block_condition may never "
+                                            "match: pass the client you built, or set api_key, which is free "
+                                            "at https://app.vpndetection.io">>),
             Built;
         _Warned ->
             Built
     end;
-warn_unset_client(_Options, Built) ->
+warn_no_key(#{client := _}, Built) ->
+    Built;
+warn_no_key(Options, {ok, Core} = Built) ->
+    case maps:get(api_key, Options, undefined) of
+        undefined ->
+            _ = (maps:get(on_warn, Core))(<<"no API key is set, so a block_condition may never match: set "
+                                            "api_key, or pass a client of your own. Create a free key at "
+                                            "https://app.vpndetection.io">>),
+            Built;
+        _Warned ->
+            Built
+    end;
+warn_no_key(_Options, Built) ->
     Built.
 
 %% An option's value, or its default when it is left out or unset.

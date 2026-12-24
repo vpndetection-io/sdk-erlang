@@ -72,7 +72,8 @@ a_misspelled_operator_is_found_wherever_it_sits_test_() ->
 
 a_warning_goes_to_the_logger_when_no_on_warn_is_given_test() ->
     Handler = log_to_self(),
-    {ok, Core} = vpndetection_middleware:new(#{block_condition => #{resproxy => #{hits => #{gtee => 5}}}}),
+    {ok, Core} = vpndetection_middleware:new(#{api_key => <<"k">>,
+                                               block_condition => #{resproxy => #{hits => #{gtee => 5}}}}),
     Logged = logged(),
     ok = logger:remove_handler(Handler),
     ?assertMatch([{warning, _}], Logged),
@@ -81,8 +82,8 @@ a_warning_goes_to_the_logger_when_no_on_warn_is_given_test() ->
 a_request_says_nothing_more_of_it_test() ->
     Warnings = collector(),
     {ok, Core} = vpndetection_middleware:new(
-        #{block_condition => #{resproxy => #{hits => #{gtee => 5}}}, on_warn => sink(Warnings),
-          ip_selector => fun(_View) -> <<"192.0.2.1">> end}),
+        #{api_key => <<"k">>, block_condition => #{resproxy => #{hits => #{gtee => 5}}},
+          on_warn => sink(Warnings), ip_selector => fun(_View) -> <<"192.0.2.1">> end}),
     View = #{header => fun(_) -> undefined end, framework_ip => fun() -> <<"192.0.2.1">> end},
     [vpndetection_middleware:evaluate(Core, View) || _ <- [1, 2, 3]],
     ?assertEqual(1, length([L || L <- seen(Warnings), binary:match(L, <<"gtee">>) =/= nomatch])),
@@ -150,7 +151,8 @@ no_member_the_api_serves_is_taken_for_an_operator_test() ->
 %% What `new/1' answers for a core with this block condition, and what it warned.
 build(Condition) ->
     Warnings = collector(),
-    Result = vpndetection_middleware:new(#{block_condition => Condition, on_warn => sink(Warnings)}),
+    Result = vpndetection_middleware:new(#{api_key => <<"k">>, block_condition => Condition,
+                                           on_warn => sink(Warnings)}),
     {Result, seen(Warnings)}.
 
 text(Key) when is_atom(Key) -> atom_to_binary(Key);

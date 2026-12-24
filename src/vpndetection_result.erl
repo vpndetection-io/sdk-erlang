@@ -323,8 +323,8 @@ value(V) ->
 %% Only these names become atoms, and the set is fixed by the spec. Decoding a
 %% server-supplied key straight to an atom is an atom table leak: the table is
 %% never collected and is capped, so a response carrying arbitrary keys (which
-%% the dataset metadata's `schema' and `sample' both do) would eventually take
-%% the VM down. Anything unrecognized keeps its binary key.
+%% the dataset metadata's `sample' rows do) would eventually take the VM down.
+%% Anything unrecognized keeps its binary key.
 key(<<"ip">>) -> ip;
 key(<<"is_bogon">>) -> is_bogon;
 key(<<"is_vpn">>) -> is_vpn;

@@ -5,8 +5,8 @@
 %% is also the serialization point the LRU needs, because recency is kept in a
 %% second table that has to stay in step with the first.
 %%
-%% Reads do NOT go through it. `get/2' reads the entry table directly, so the N
-%% workers of a batch never queue behind one process to find out they have a hit.
+%% A hit does NOT go through it. `get/2' reads the entry table directly, so callers
+%% of cached addresses never queue behind one process. A miss does, to board.
 %%
 %% The owner also keeps the board of requests in the air, so concurrent misses
 %% for one address share one request. A caller that misses boards the address:

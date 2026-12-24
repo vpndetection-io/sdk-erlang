@@ -368,17 +368,18 @@ standings() ->
 license_types() ->
     [<<"evaluation">>, <<"standard">>, <<"redistribute">>].
 
-%% @doc The dataset FAMILIES your organization is licensed to download.
+%% @doc Every dataset FAMILY, whether your organization has a license for it or
+%% not: `&lt;&lt;"standing"&gt;&gt;' says which, `licensed', `expired' or `unlicensed'.
 %%
 %% A license covers a family (`vpn_ip'), while a download names one of its
 %% versions (`vpn_ip_v1'), so the IDs {@link database_download/4} and
 %% {@link database_checksums/3} take come from a family's `&lt;&lt;"versions"&gt;&gt;'
 %% rather than from the family itself.
 %%
-%% Every database response keeps its wire keys as BINARIES. The lookup result is
-%% the one place a spec-defined name becomes an atom, because the dataset
-%% metadata is keyed by dataset column names, which are the server's to choose
-%% and would otherwise fill the atom table.
+%% Every database response keeps its wire keys as BINARIES. Only a lookup's and
+%% the `oauth_*' answers have atom keys: a dataset's sample rows are keyed by its
+%% column names, which are the server's to choose and would otherwise fill the
+%% atom table.
 -spec database_list(client()) -> {ok, [map()]} | {error, vpndetection_error:error()}.
 database_list(Client) ->
     get_json(Client, <<"/api/v1/database/list">>, [], {<<"databases">>, {list, database_shape()}}).
@@ -498,11 +499,11 @@ database_download(Client, Id, Format, Path, Options) ->
 
 %% @doc Download one dataset file and hand back its bytes.
 %%
-%% This holds the ENTIRE file in memory, and the catalog spans five orders of
-%% magnitude, from `cdn_ip_v1' at 10 KB to `resproxy_ip_90d_v1' at 1.79 GB, so
-%% reach for it at the small end and use {@link database_download/4} for anything
-%% you have not measured. It transfers over exactly the same streamed path, so
-%% the bytes are the ones {@link database_download/4} would have written.
+%% This holds the ENTIRE file in memory, and the published datasets run to
+%% gigabytes, so reach for it at the small end and use {@link database_download/4}
+%% for anything you have not checked {@link database_metadata/2} for first. It
+%% transfers over exactly the same streamed path, so the bytes are the ones
+%% {@link database_download/4} would have written.
 -spec database_download_bytes(client(), binary() | string(), format()) ->
     {ok, binary()} | {error, vpndetection_error:error()}.
 database_download_bytes(Client, Id, Format) ->

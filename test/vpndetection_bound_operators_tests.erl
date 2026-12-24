@@ -31,6 +31,26 @@ a_misspelled_operator_builds_and_blocks_nothing_test() ->
     ?assertEqual(false, vpndetection_condition:matches(#{resproxy => #{hits => #{gtee => 5}}}, Answer)),
     vpndetection_middleware:close(Core).
 
+%% The request-time line must not send the reader to a plan: the answer serves `hits'.
+a_misspelled_operator_is_reported_as_a_spelling_and_not_a_plan_gap_test() ->
+    Condition = #{resproxy => #{hits => #{gtee => 5}}, is_tor => true},
+    Answer = #{ip => <<"45.83.91.1">>, is_vpn => true, resproxy => #{hits => 7}},
+    Body = iolist_to_binary(json:encode(Answer)),
+    Http = fun(_Request) -> {ok, #{status => 200, headers => [], body => Body}} end,
+    {ok, Core} = vpndetection_middleware:new(#{
+        client => vpndetection:new(#{http => Http, cache => false, retries => 0}),
+        block_condition => Condition, on_missing_field => error, on_warn => fun(_) -> ok end,
+        ip_selector => fun(_View) -> <<"45.83.91.1">> end}),
+    View = #{header => fun(_) -> undefined end, framework_ip => fun() -> <<"45.83.91.1">> end},
+    {error, {missing_members, Missing, Message}} = vpndetection_middleware:evaluate(Core, View),
+    ?assertEqual([<<"is_tor">>, <<"resproxy.hits.gtee">>], lists:sort(Missing)),
+    [Plan, Spelling] = binary:split(Message, <<"\". block_condition names ">>),
+    ?assertNotEqual(nomatch, binary:match(Plan, <<"is_tor, which your plan does not include">>)),
+    ?assertEqual(nomatch, binary:match(Plan, <<"gtee">>)),
+    ?assertNotEqual(nomatch, binary:match(Spelling, <<"resproxy.hits.gtee, under a number">>)),
+    ?assertEqual(nomatch, binary:match(Spelling, <<"plan">>)),
+    vpndetection_middleware:close(Core).
+
 %% An object that is part operator, part not, reads as a nested condition as a whole.
 a_key_beside_an_operator_that_is_none_warns_listing_the_operators_test_() ->
     [{lists:flatten(io_lib:format("~0p", [Bound])), fun() ->

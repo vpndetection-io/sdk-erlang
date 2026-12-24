@@ -499,14 +499,23 @@ report_missing(Core, Claim, Condition, Result) ->
         [] ->
             ok;
         Missing ->
-            Message = iolist_to_binary([
-                "block_condition names ",
-                lists:join(", ", Missing),
-                ", which your plan does not include, so those terms can never match. "
-                "An absent member means \"not in your plan\", not \"checked, and no\"."
-            ]),
-            report(Core, Missing, Message)
+            report(Core, Missing, gap_message(Missing, Result))
     end.
+
+%% A term under a number, a string or a flag is a spelling to correct, and saying the plan
+%% lacks it would send the reader to the wrong place.
+gap_message(Missing, Result) ->
+    {Misspelled, Unserved} = lists:partition(
+        fun(Path) -> vpndetection_condition:under_a_value(Path, Result) end, Missing),
+    Sentences = [["block_condition names ", lists:join(", ", Unserved),
+                  ", which your plan does not include, so those terms can never match. "
+                  "An absent member means \"not in your plan\", not \"checked, and no\"."]
+                 || Unserved =/= []]
+        ++ [["block_condition names ", lists:join(", ", Misspelled),
+             ", under a number, a string or a flag, which holds no members, so those terms can "
+             "never match. Check the spelling: a bound takes gte, gt, lte and lt."]
+            || Misspelled =/= []],
+    iolist_to_binary(lists:join(" ", Sentences)).
 
 %% With `allow_bots' on, a request that sent no agent has no verdict to lack,
 %% whatever the plan serves. Off, a condition naming it can never match.

@@ -32,7 +32,7 @@ assert_condition(#{<<"condition">> := Condition, <<"expect">> := Expect, <<"why"
 
     ?assertEqual({maps:get(<<"blocked">>, Expect), Why}, {maps:get(blocked, Found), Why}),
     Missing = maps:get(<<"missing">>, Expect, []),
-    Reported = [W || W <- seen(Warnings), binary:match(W, <<"does not include">>) =/= nomatch],
+    Reported = [W || W <- seen(Warnings), binary:match(W, <<"can never match">>) =/= nomatch],
     ?assertEqual({min(length(Missing), 1), Why}, {length(Reported), Why}),
     [?assertNotEqual({M, nomatch}, {M, binary:match(hd(Reported), M)}) || M <- Missing],
     vpndetection_stub:stop(Stub).

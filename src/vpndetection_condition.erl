@@ -32,8 +32,8 @@
 %% `json:decode/1' produces.
 -module(vpndetection_condition).
 
--export([matches/2, missing_members/2, validate/1, bad_limit/1, constraint_count/1, operators/0,
-         objects/1]).
+-export([matches/2, missing_members/2, under_a_value/2, validate/1, bad_limit/1, constraint_count/1,
+         operators/0, objects/1]).
 
 -export_type([condition/0, conditions/0]).
 
@@ -71,6 +71,22 @@ missing_members(_Condition, #{is_bogon := true}) ->
 missing_members(Condition, Result) ->
     Raw = maps:get(raw, Result, #{}),
     lists:foldl(fun(One, Acc) -> collect_missing(One, Raw, <<>>, Acc) end, [], wrap(Condition)).
+
+%% @doc Whether a missing path goes on past a number, a string or a flag the answer holds, as
+%% a misspelled bound operator does: no plan would serve it.
+-spec under_a_value(binary(), vpndetection_result:result()) -> boolean().
+under_a_value(Path, Result) ->
+    past_a_value(binary:split(Path, <<".">>, [global]), maps:get(raw, Result, #{})).
+
+past_a_value([Name | Rest], Served) when is_map(Served) ->
+    case maps:find(Name, Served) of
+        {ok, Got} -> past_a_value(Rest, Got);
+        error -> false
+    end;
+past_a_value([_ | _], Got) ->
+    is_number(Got) orelse is_binary(Got) orelse is_boolean(Got);
+past_a_value([], _Got) ->
+    false.
 
 collect_missing(Condition, Served, Prefix, Missing) ->
     maps:fold(

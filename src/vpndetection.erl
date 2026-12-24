@@ -415,7 +415,8 @@ database_downloads(Client) ->
 %% @doc Your organization's recent download attempts, newest first.
 %%
 %% Refusals are listed too: a denial is what answers "it stopped working", and
-%% its absence answers nothing. `limit' defaults to 50 and the API clamps it
+%% its absence answers nothing. A request whose key was refused is not among them,
+%% since nobody knows whose it was. `limit' defaults to 50 and the API clamps it
 %% to 200. `timeout_ms' bounds each attempt of this call alone, so a retried
 %% call can take longer in total.
 -spec database_downloads(client(), downloads_options()) ->
@@ -982,8 +983,8 @@ get_json(Client, Path, Query, Member) ->
 %% requires and never sends as null is required, a nullable or optional one may
 %% be absent or null, and every one present has the spec's type. `standing',
 %% `license_type', `format', `outcome', `confidence' and `tier' stay strings,
-%% open sets as the spec documents them, and a sample row is an object whatever
-%% its columns. `plan' marks a member only some answers carry, the AS's `type' and
+%% since a value the spec gains later must still read, and a sample row is an
+%% object whatever its columns. `plan' marks a member only some answers carry, the AS's `type' and
 %% `is_vpn': absent, never null.
 lookup_shape() ->
     Class = {object, [{<<"provider">>, string, false}, {<<"confidence">>, string, false},

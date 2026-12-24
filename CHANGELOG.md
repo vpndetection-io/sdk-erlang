@@ -2,6 +2,24 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.4.0 - 2026-12-24
+
+### Features
+
+- Middleware: allow_bots sends the User-Agent of 8 more named crawlers ([`841c98d`](https://github.com/vpndetection-io/sdk-erlang/commit/841c98d6f331b8e451b1c025781dfc73cbe3d3c7))
+- Middleware: allowBots sends the User-Agent of 14 more named crawlers ([`276d4d6`](https://github.com/vpndetection-io/sdk-erlang/commit/276d4d633b26ecbee7c8c34b4c034228015bc0ef))
+
+### Fixes
+
+- Middleware: log a lookup that fails, and a key that was never set ([`02a1c90`](https://github.com/vpndetection-io/sdk-erlang/commit/02a1c9040d8c9b954737cbeaed0e6a44210e74fd))
+- Keep the API key out of logs and crash reports ([`45c6126`](https://github.com/vpndetection-io/sdk-erlang/commit/45c61267909d3d3c62e4a11fd9d0e7b33030d40f))
+- Middleware: allow_bots sends no more of an agent than the API reads ([`58d34ac`](https://github.com/vpndetection-io/sdk-erlang/commit/58d34ac55675be404b8fdfa5f229d72dee306334))
+- Bogons: a bare number, two octets or a signed octet is no address ([`b08c80e`](https://github.com/vpndetection-io/sdk-erlang/commit/b08c80ed06275f1209d19afb7467959bd9c776b1))
+- Middleware: report a misspelled bound operator by its path ([`e7b1694`](https://github.com/vpndetection-io/sdk-erlang/commit/e7b169475ee3e1ab4f90f0ab4c7e6786cff9220d))
+- Keep within the connection cap of an httpc profile your application started ([`3fa2f73`](https://github.com/vpndetection-io/sdk-erlang/commit/3fa2f73765c8d82a0efe04fc4dc5eacfc7649c77))
+- Download link: honor timeout_ms; a transfer refuses it ([`27e51dc`](https://github.com/vpndetection-io/sdk-erlang/commit/27e51dc77bab7f1fb2d660f2eb6a6448fe8f815e))
+- Retry a download redirect that carries no link ([`c687dc5`](https://github.com/vpndetection-io/sdk-erlang/commit/c687dc5b01a4c1ccb616c3aca781fb8bc251d71e))
+
 ## 4.3.3 - 2026-12-22
 
 ### Fixes

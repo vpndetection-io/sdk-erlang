@@ -10,13 +10,12 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
-%% The max organization licenses cdn_ip for license_type, and at ~10 KB it is
-%% the only dataset small enough to move in CI.
+%% The max organization licenses cdn_ip, and this is the one dataset the suite
+%% moves, by name.
 -define(DATASET, <<"cdn_ip_v1">>).
 -define(FORMAT, csvgz).
-%% 8 MiB against a ~10 KB dataset. Three orders of magnitude of headroom, so
-%% tripping it means the suite is pointed somewhere unintended, which is exactly
-%% when a transfer must not go ahead.
+%% A file past this ceiling is not moved: either the suite is pointed somewhere
+%% unintended or the dataset has outgrown CI.
 -define(CEILING, 8 * 1024 * 1024).
 %% A real catalogue ID the max organization holds no license for.
 -define(UNLICENSED, <<"hosting_ip_v1">>).

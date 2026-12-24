@@ -223,8 +223,10 @@ lookup(Client, Ip) ->
 %% `user_agent' in `Options' sends the `User-Agent' of the request you are
 %% deciding on. On a plan that answers it, the answer then carries `user_agent': the agent it names, its kind, and whether
 %% this address bears it out (`verdict' is `verified', `spoofed', `unverifiable'
-%% or `not_bot'). An empty agent is none, and one past 1024 characters is sent
-%% whole, since the API cuts it there and answers. The answer is cached apart
+%% or `not_bot'). An empty agent is none. The agent travels in the URL and is sent
+%% whole: the API reads its first 1,024 bytes, and one of several thousand can make
+%% the URL too long to be served, so cut a visitor's agent there before passing it,
+%% or the call fails. The answer is cached apart
 %% from the address's plain answer and from another agent's. A bogon is still
 %% answered locally, with no `user_agent'.
 -spec lookup(client(), address(), lookup_options()) ->

@@ -166,7 +166,9 @@ The keys are your addresses as binaries, whatever you passed in, and the order o
 If your public rooms can be read on the web, crawlers will come, and some of them only claim to be Google's. Pass on the user agent, on a [plan that answers it](https://vpndetection.io/pricing?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang), and you learn whether the crawler's owner vouches for the address:
 
 ```erlang
-case vpndetection:lookup(Client, Address, #{user_agent => Agent}) of
+%% Send the first 1,024 bytes, all we read. A very long one would fail the lookup.
+Sent = binary:part(Agent, 0, min(byte_size(Agent), 1024)),
+case vpndetection:lookup(Client, Address, #{user_agent => Sent}) of
     {ok, #{user_agent := #{verdict := <<"spoofed">>}}} -> refuse;
     _ -> allow
 end

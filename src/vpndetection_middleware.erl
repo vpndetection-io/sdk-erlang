@@ -145,6 +145,9 @@ new(Options) ->
 %% (`vpndetection_cowboy' passes `[on_blocked, skip]'), so they are no strays to
 %% warn of, and a misspelling of one is named with them as the nearest.
 -spec new(options(), [atom()]) -> {ok, core()} | {error, term()}.
+new(Options, _Known) when not is_map(Options) ->
+    %% Without the value: a proplist holds the API key, which a `badmap' would print.
+    {error, {bad_option, options, not_a_map, <<"options must be a map, such as #{api_key => Key}">>}};
 new(Options0, Known) ->
     Options = unset_dropped(Options0),
     case bad_option(Options) of

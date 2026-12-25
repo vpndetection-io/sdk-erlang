@@ -129,7 +129,9 @@ new() ->
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
 %% `cache' `false' or a map whose `max' and `ttl_ms' are integers of 1 or more;
-%% anything else raises `badarg' here rather than failing every call.
+%% anything else raises `badarg' here rather than failing every call. `Options'
+%% that are no map, a proplist say, raise `{badarg, {options, not_a_map}}',
+%% which does not show them.
 %%
 %% The cache is per client and never shared, because two clients holding
 %% different keys are on different plans and so entitled to different fields.
@@ -137,6 +139,9 @@ new() ->
 %% ends when the caller does, so build clients somewhere long lived and `close/1'
 %% them when you are done.
 -spec new(options()) -> client().
+new(Options) when not is_map(Options) ->
+    %% Without the value: a proplist holds the API key, which a `badmap' would print.
+    erlang:error({badarg, {options, not_a_map}});
 new(Options) ->
     TimeoutMs = maps:get(timeout_ms, Options, ?DEFAULT_TIMEOUT_MS),
     case valid_timeout(TimeoutMs) of

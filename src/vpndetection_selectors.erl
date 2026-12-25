@@ -12,6 +12,9 @@
 -module(vpndetection_selectors).
 
 -export([framework_ip/0, xff/1, header/1, proxy_protocol/1, resolve/2, trim/1]).
+%% What the selectors above do, exported so each is called by name: a core that holds one
+%% keeps working when a newer version of this module is loaded.
+-export([framework_address/1, from_xff/2, from_header/2, from_proxy_protocol/2]).
 
 -export_type([view/0, selector/0]).
 
@@ -32,7 +35,12 @@
 %% @doc The framework's own client-address accessor. The default.
 -spec framework_ip() -> selector().
 framework_ip() ->
-    fun(View) -> (maps:get(framework_ip, View))() end.
+    fun ?MODULE:framework_address/1.
+
+%% @private
+-spec framework_address(view()) -> binary() | undefined.
+framework_address(View) ->
+    (maps:get(framework_ip, View))().
 
 %% @doc An address from `X-Forwarded-For'.
 %%
@@ -48,20 +56,23 @@ framework_ip() ->
 xff(Depth) when not is_integer(Depth); Depth < 0 ->
     error({badarg, {depth, Depth}});
 xff(Depth) ->
-    fun(View) ->
-        Raw =
-            case (maps:get(header, View))(<<"x-forwarded-for">>) of
-                undefined -> <<>>;
-                Value -> Value
-            end,
-        Chain = [
-            E
-         || E <- [trim(P) || P <- binary:split(iolist_to_binary(Raw), <<",">>, [global])], E =/= <<>>
-        ],
-        case Chain of
-            [] -> (maps:get(framework_ip, View))();
-            _ -> lists:nth(index(Depth, length(Chain)), Chain)
-        end
+    vpndetection_selector_funs:xff(Depth).
+
+%% @private
+-spec from_xff(non_neg_integer(), view()) -> binary() | undefined.
+from_xff(Depth, View) ->
+    Raw =
+        case (maps:get(header, View))(<<"x-forwarded-for">>) of
+            undefined -> <<>>;
+            Value -> Value
+        end,
+    Chain = [
+        E
+     || E <- [trim(P) || P <- binary:split(iolist_to_binary(Raw), <<",">>, [global])], E =/= <<>>
+    ],
+    case Chain of
+        [] -> framework_address(View);
+        _ -> lists:nth(index(Depth, length(Chain)), Chain)
     end.
 
 %% @doc An address from a single-value header your edge writes -
@@ -69,17 +80,19 @@ xff(Depth) ->
 %% framework's accessor when the header is absent.
 -spec header(binary() | string()) -> selector().
 header(Name) ->
-    Lower = string:lowercase(iolist_to_binary(Name)),
-    fun(View) ->
-        case (maps:get(header, View))(Lower) of
-            undefined ->
-                (maps:get(framework_ip, View))();
-            Value ->
-                case trim(Value) of
-                    <<>> -> (maps:get(framework_ip, View))();
-                    Trimmed -> Trimmed
-                end
-        end
+    vpndetection_selector_funs:header(string:lowercase(iolist_to_binary(Name))).
+
+%% @private
+-spec from_header(binary(), view()) -> binary() | undefined.
+from_header(Name, View) ->
+    case (maps:get(header, View))(Name) of
+        undefined ->
+            framework_address(View);
+        Value ->
+            case trim(Value) of
+                <<>> -> framework_address(View);
+                Trimmed -> Trimmed
+            end
     end.
 
 %% @doc A header's value without the whitespace around it, byte by byte: a visitor
@@ -114,13 +127,15 @@ trim_back(Value) ->
 %% an entry that is not an address or a CIDR block.
 -spec proxy_protocol([binary() | string()]) -> selector().
 proxy_protocol(Trusted) when is_list(Trusted) ->
-    Ranges = [trusted_range(Spec) || Spec <- Trusted],
-    fun(View) ->
-        Peer = (maps:get(framework_ip, View))(),
-        case in_ranges(Peer, Ranges) of
-            true -> proxied(View, Peer);
-            false -> Peer
-        end
+    vpndetection_selector_funs:proxy_protocol([trusted_range(Spec) || Spec <- Trusted]).
+
+%% @private
+-spec from_proxy_protocol([tuple()], view()) -> binary() | undefined.
+from_proxy_protocol(Ranges, View) ->
+    Peer = framework_address(View),
+    case in_ranges(Peer, Ranges) of
+        true -> proxied(View, Peer);
+        false -> Peer
     end.
 
 proxied(View, Peer) ->

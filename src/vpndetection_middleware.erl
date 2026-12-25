@@ -209,7 +209,9 @@ build(Options, Known) ->
 
 core(Options, Known, Condition, Client, Owns) ->
     AllowBots = maps:get(allow_bots, Options, false),
-    OnWarn = maps:get(on_warn, Options, fun(M) -> logger:warning(M) end),
+    %% Named by module, as the default selector is, so a core kept across code upgrades
+    %% keeps working.
+    OnWarn = maps:get(on_warn, Options, fun logger:warning/1),
     unset_key(Options, Client, OnWarn),
     unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
     unknown_operators(Condition, OnWarn),

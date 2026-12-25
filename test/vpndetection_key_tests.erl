@@ -74,7 +74,7 @@ a_client_kept_across_two_hot_loads_still_sends_its_key_test_() ->
         spawn(fun() -> serve(Listener, Self) end),
         Client = vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
                                     base_url => "http://127.0.0.1:" ++ integer_to_list(Port)}),
-        Originals = [hot_load_changed(Module) || Module <- [vpndetection, vpndetection_http]],
+        Originals = [vpndetection_upgrade:load_changed(Module) || Module <- [vpndetection, vpndetection_http]],
         try
             ?assertMatch({ok, #{ip := <<"45.83.91.1">>}}, vpndetection:lookup(Client, <<"45.83.91.1">>)),
             receive
@@ -84,7 +84,7 @@ a_client_kept_across_two_hot_loads_still_sends_its_key_test_() ->
                 ?assert(false)
             end
         after
-            [restore(Original) || Original <- Originals],
+            [vpndetection_upgrade:restore(Original) || Original <- Originals],
             gen_tcp:close(Listener)
         end
     end}.
@@ -136,22 +136,3 @@ answer(Socket, Test, {ok, Request}) ->
     gen_tcp:close(Socket);
 answer(Socket, _Test, {error, _}) ->
     gen_tcp:close(Socket).
-
-%% Load a version of the module that differs from the one running, twice, so the
-%% version the client was built by is gone.
-hot_load_changed(Module) ->
-    {Module, Beam, File} = code:get_object_code(Module),
-    {ok, {Module, [{abstract_code, {raw_abstract_v1, Forms}}]}} = beam_lib:chunks(Beam, [abstract_code]),
-    Added = {function, 1, added_by_an_upgrade, 0, [{clause, 1, [], [], [{atom, 1, ok}]}]},
-    {ok, Module, Changed} = compile:forms([F || F <- Forms, element(1, F) =/= eof] ++ [Added],
-                                          [debug_info, export_all, nowarn_export_all]),
-    [begin
-         code:purge(Module),
-         {module, Module} = code:load_binary(Module, File, Changed)
-     end || _ <- [1, 2]],
-    {Module, Beam, File}.
-
-restore({Module, Beam, File}) ->
-    code:purge(Module),
-    {module, Module} = code:load_binary(Module, File, Beam),
-    code:purge(Module).

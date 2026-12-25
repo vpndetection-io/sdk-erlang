@@ -2,6 +2,19 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.5.0 - 2026-12-25
+
+### Features
+
+- Middleware: recognize 7 more crawlers ([`04da9bb`](https://github.com/vpndetection-io/sdk-erlang/commit/04da9bb9d98f454ea6887f6115026abf5cc9820c))
+
+### Fixes
+
+- Refuse text that is no IP address in lookup, before anything is sent ([`d39164f`](https://github.com/vpndetection-io/sdk-erlang/commit/d39164f1b6233c4129ad104fab02d908f2c556f0))
+- Keep a middleware core working across hot code upgrades ([`74ee5c0`](https://github.com/vpndetection-io/sdk-erlang/commit/74ee5c0e6ff2809ac0ecf0ef66f9c7504b90e5d0))
+- Refuse options that are no map without printing them ([`63f6b47`](https://github.com/vpndetection-io/sdk-erlang/commit/63f6b47fe2297be0aba49d71efd48226410b4b60))
+- Refuse a lookup answer holding null for a flag, a detail or a list ([`98304f2`](https://github.com/vpndetection-io/sdk-erlang/commit/98304f216ffd1002eccc5ae6e5f2c547f64e329a))
+
 ## 4.4.0 - 2026-12-24
 
 ### Features

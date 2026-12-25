@@ -992,8 +992,8 @@ get_json(Client, Path, Query, Member) ->
 %% be absent or null, and every one present has the spec's type. `standing',
 %% `license_type', `format', `outcome', `confidence' and `tier' stay strings,
 %% since a value the spec gains later must still read, and a sample row is an
-%% object whatever its columns. `plan' marks a member only some answers carry, the AS's `type' and
-%% `is_vpn': absent, never null.
+%% object whatever its columns. `plan' marks a member that may be absent but is never null: every
+%% member of a lookup's answer but `ip', and the AS's `type'.
 lookup_shape() ->
     Class = {object, [{<<"provider">>, string, false}, {<<"confidence">>, string, false},
                       {<<"last_seen">>, date, false}, {<<"provider_name">>, string, false}]},
@@ -1049,7 +1049,7 @@ lookup_shape() ->
                       {<<"phone">>, string, false}, {<<"address">>, string, false},
                       {<<"country">>, string, false}, {<<"network">>, string, false},
                       {<<"validated">>, boolean, false}, {<<"unvalidated_since">>, string, false}]},
-    {object, [{<<"ip">>, string, true}, {<<"is_vpn">>, boolean, plan} | Flags] ++
+    Members = [{<<"ip">>, string, true}, {<<"is_vpn">>, boolean, plan} | Flags] ++
              [{<<"vpn">>, {object, [{<<"provider">>, string, false}, {<<"last_seen">>, date, false},
                                      {<<"confidence">>, string, false},
                                      {<<"provider_name">>, string, false}]}, false},
@@ -1082,7 +1082,10 @@ lookup_shape() ->
               {<<"asn">>, {object, [{<<"asn">>, integer, true}, {<<"name">>, string, true},
                                      {<<"domain">>, string, true}, {<<"type">>, string, plan},
                                      {<<"prefix">>, string, true}, {<<"country">>, string, true},
-                                     {<<"rpki_status">>, string, true}]}, false}]}.
+                                     {<<"rpki_status">>, string, true}]}, false}],
+    %% The API leaves a member out where there is nothing to say and never sends it as
+    %% null, which would read as a member the plan does not include, or as an empty one.
+    {object, [{Key, Shape, case Required of true -> true; _ -> plan end} || {Key, Shape, Required} <- Members]}.
 
 entitlement_shape() ->
     {object, [{<<"org_id">>, string, true},

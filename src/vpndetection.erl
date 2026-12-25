@@ -201,8 +201,10 @@ lookup(Client, Ip) ->
 %% @doc Classify one address.
 %%
 %% `Ip' is text, or a tuple as `inet:peername/1' and Cowboy's `peer' give it. A
-%% bogon is answered locally and never reaches the network. Everything else is
-%% served, then cached for this client alone.
+%% bogon is answered locally and never reaches the network. Text that is no IPv4
+%% or IPv6 address is `{error, #{kind := bad_request}}' with a message starting
+%% `not a valid IP address', and nothing is sent, so there is no `status'.
+%% Everything else is served, then cached for this client alone.
 %%
 %% <b>A spent quota is an error.</b> A key past its organization's quota is refused
 %% with a 429, here `{error, #{kind := quota_exceeded}}', never retried: it lasts
@@ -235,9 +237,13 @@ lookup(Client, Ip, Options) ->
     checked(Options, fun() ->
         %% Judged, cached and sent as the address it carries.
         Addr = carried(address(Ip)),
-        case vpndetection_bogon:is_bogon(Addr) of
-            true -> {ok, vpndetection_result:bogon(Addr)};
-            false -> raised(served(Client, Addr, agent(Options), Options))
+        case {vpndetection_bogon:is_bogon(Addr), vpndetection_bogon:is_address(Addr)} of
+            {true, _} -> {ok, vpndetection_result:bogon(Addr)};
+            {false, true} -> raised(served(Client, Addr, agent(Options), Options));
+            %% The address is a path of its own on the API, so other text is another call:
+            %% `myip' answers for the caller. The text stays out of the message, since a
+            %% visitor may have written it.
+            {false, false} -> refused(<<"not a valid IP address">>)
         end
     end).
 

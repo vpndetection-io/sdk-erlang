@@ -1,7 +1,7 @@
 %% @doc Local classification of addresses that can never be VPN or proxy infrastructure.
 -module(vpndetection_bogon).
 
--export([is_bogon/1, unmapped/1, canonical/1, unzoned/1, public/1]).
+-export([is_bogon/1, is_address/1, unmapped/1, canonical/1, unzoned/1, public/1]).
 
 -define(RANGES, {?MODULE, ranges}).
 
@@ -12,10 +12,9 @@
 %% An IPv6 address's zone (`%eth0') is dropped before judging, so `fe80::1%eth0'
 %% is judged as `fe80::1'.
 %%
-%% Anything that is not a well-formed address is `false': the API decides what
-%% counts as an address, and answering `true' here would swallow the 400 that
-%% tells the caller their input was wrong. So it is read strictly: `9009', `10.1',
-%% `0x0a.0.0.1' and `+10.0.0.1' are none.
+%% Anything that is not a well-formed address is `false': answering `true' would
+%% hand back a clean answer where the lookup refuses the text. So it is read
+%% strictly: `9009', `10.1', `0x0a.0.0.1' and `+10.0.0.1' are none.
 -spec is_bogon(binary() | string()) -> boolean().
 is_bogon(Ip) when is_binary(Ip) ->
     is_bogon(binary_to_list(Ip));
@@ -30,6 +29,16 @@ is_bogon(Ip) when is_list(Ip) ->
     end;
 is_bogon(_) ->
     false.
+
+%% @doc Whether text is an IPv4 or IPv6 address, an IPv6 one with or without a
+%% zone, read as strictly as `is_bogon/1' reads it.
+%% @private
+-spec is_address(binary()) -> boolean().
+is_address(Ip) ->
+    case strict(binary_to_list(unzoned(Ip))) of
+        {ok, _} -> true;
+        {error, _} -> false
+    end.
 
 %% @doc The text without its zone, which names an interface and is no part of the
 %% address: any text may follow the `%'. Only an IPv6 address has one.

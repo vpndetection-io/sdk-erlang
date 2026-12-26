@@ -24,6 +24,21 @@ unreadable_test_() ->
         ++ [{binary_to_list(<<"unreadable/", Name/binary>>), fun() -> refused(Name, Text) end}
             || #{<<"name">> := Name, <<"text">> := Text} <- Cases].
 
+%% A detail leaves a member out where there is nothing to say, as the top of an answer does.
+a_null_inside_a_detail_is_unreadable_test_() ->
+    Location = <<"\"continent\":\"NA\",\"continent_name\":\"North America\",\"country\":\"US\","
+                 "\"country_name\":\"United States\",\"timezone\":\"\",\"currency_code\":\"USD\","
+                 "\"currency_name\":\"US Dollar\",\"currency_symbol\":\"$\",\"flag_emoji\":\"\","
+                 "\"flag_unicode\":\"\"">>,
+    Vpn = fun(Member) -> <<"{\"ip\":\"8.8.8.8\",\"is_vpn\":true,\"vpn\":{", Member/binary, "}}">> end,
+    City = fun(Member) -> <<"{\"ip\":\"8.8.8.8\",\"location\":{", Location/binary, Member/binary, "}}">> end,
+    [{"a detail that leaves the member out", fun() ->
+          ?assertMatch({{ok, #{vpn := #{}}}, 1}, lookup(200, [], Vpn(<<>>))),
+          ?assertMatch({{ok, #{location := #{country := <<"US">>}}}, 1}, lookup(200, [], City(<<>>)))
+      end},
+     {"a null vpn provider", fun() -> refused(<<"null-vpn-provider">>, Vpn(<<"\"provider\":null">>)) end},
+     {"a null city", fun() -> refused(<<"null-city">>, City(<<",\"city\":null">>)) end}].
+
 refused(Name, Text) ->
     case lookup(200, [], Text) of
         {{error, #{kind := server_error, retryable := true, status := 200}}, 2} ->

@@ -998,7 +998,7 @@ get_json(Client, Path, Query, Member) ->
 %% `license_type', `format', `outcome', `confidence' and `tier' stay strings,
 %% since a value the spec gains later must still read, and a sample row is an
 %% object whatever its columns. `plan' marks a member that may be absent but is never null: every
-%% member of a lookup's answer but `ip', and the AS's `type'.
+%% member of a lookup's answer and of its details that the spec does not require.
 lookup_shape() ->
     Class = {object, [{<<"provider">>, string, false}, {<<"confidence">>, string, false},
                       {<<"last_seen">>, date, false}, {<<"provider_name">>, string, false}]},
@@ -1088,9 +1088,17 @@ lookup_shape() ->
                                      {<<"domain">>, string, true}, {<<"type">>, string, plan},
                                      {<<"prefix">>, string, true}, {<<"country">>, string, true},
                                      {<<"rpki_status">>, string, true}]}, false}],
-    %% The API leaves a member out where there is nothing to say and never sends it as
-    %% null, which would read as a member the plan does not include, or as an empty one.
-    {object, [{Key, Shape, case Required of true -> true; _ -> plan end} || {Key, Shape, Required} <- Members]}.
+    never_null({object, Members}).
+
+%% The API leaves a member out where there is nothing to say, at any depth, and never sends it as
+%% null, which would read as a member the plan does not include, or as an empty one.
+never_null({object, Members}) ->
+    {object, [{Key, never_null(Shape), case Required of true -> true; _ -> plan end}
+              || {Key, Shape, Required} <- Members]};
+never_null({list, Shape}) ->
+    {list, never_null(Shape)};
+never_null(Shape) ->
+    Shape.
 
 entitlement_shape() ->
     {object, [{<<"org_id">>, string, true},

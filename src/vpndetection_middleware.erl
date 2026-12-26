@@ -85,7 +85,8 @@
     %% sent, all the API reads. One address is looked up with at most
     %% `max_agents_per_address()' crawler agents an hour: past those its lookup
     %% sends none, and a request passes as a crawler only where the answer's
-    %% `bot' detail says `verified'. Off by default, so the cache holds one answer
+    %% `bot' detail says `verified'. A lookup whose crawler's agent was not sent
+    %% says so with `agent_withheld'. Off by default, so the cache holds one answer
     %% per address rather than one per agent.
     allow_bots => boolean(),
     on_missing_field => warn | error | ignore,
@@ -104,7 +105,15 @@
     %% Why the lookup failed, or `undefined' when it succeeded. A capped answer's
     %% `quota_exceeded' arrives without its `result': nothing of the answer is
     %% attached to the request.
-    error := vpndetection_error:error() | undefined
+    error := vpndetection_error:error() | undefined,
+    %% `true' when `allow_bots' is on, the address is public and the request's
+    %% User-Agent named a crawler, but the lookup went without it, whether or not
+    %% it succeeded: the address was already past `max_agents_per_address()'
+    %% crawler agents, or the crawler's name came after the 1,024 bytes an agent is
+    %% cut to. Left out otherwise. Such an answer has no `user_agent' verdict, as on
+    %% a plan that serves none, so check this before you read a missing one as your
+    %% plan's.
+    agent_withheld => true
 }.
 
 -opaque core() :: #{
@@ -325,30 +334,35 @@ evaluate(Core, View) ->
     end.
 
 %% What the request's User-Agent comes to, with `allow_bots' on: `{agent, A}' to
-%% send, `past' for a crawler's agent an address has no room left to send, and
-%% `none' for no claim at all (off, an absent or empty header, an agent naming no
-%% crawler), which is judged by the condition alone.
+%% send, `past' for a crawler's agent an address has no room left to send,
+%% `cut_off' for one whose crawler's name the cut took, and `none' for no claim at
+%% all (off, an absent or empty header, an agent naming no crawler). A `cut_off'
+%% one is judged as `none' is, by the condition alone.
 claim(#{allow_bots := true, agents := Agents}, Ip, View) ->
     case (maps:get(header, View))(<<"user-agent">>) of
         undefined ->
             none;
         Value ->
-            claim_agent(Agents, Ip, empty_to_undefined(cut(vpndetection_selectors:trim(Value))))
+            claim_agent(Agents, Ip, vpndetection_selectors:trim(Value))
     end;
 claim(_Core, _Ip, _View) ->
     none.
 
-claim_agent(_Agents, _Ip, undefined) ->
+claim_agent(_Agents, _Ip, <<>>) ->
     none;
-claim_agent(Agents, Ip, Agent) ->
-    case names_crawler(Agent) andalso vpndetection_bogon:public(Ip) of
+claim_agent(Agents, Ip, Whole) ->
+    Agent = cut(Whole),
+    %% The whole agent is read only where the cut dropped some of it.
+    Sendable = names_crawler(Agent),
+    Named = Sendable orelse (byte_size(Agent) < byte_size(Whole) andalso names_crawler(Whole)),
+    case Named andalso vpndetection_bogon:public(Ip) of
         false ->
             none;
         %% A bogon is answered here and text that is no address by a refusal, so
         %% an agent of theirs earns no verdict and none is held for them.
         undefined ->
             none;
-        Address ->
+        Address when Sendable ->
             %% Held as a digest, so what an address costs the cache does not
             %% grow with the agents it sends, and under the address's one text,
             %% so a header's spellings of it, or zones, share one bound.
@@ -356,7 +370,9 @@ claim_agent(Agents, Ip, Agent) ->
                                           ?MAX_AGENTS_PER_ADDRESS) of
                 sent -> {agent, Agent};
                 past -> past
-            end
+            end;
+        _Address ->
+            cut_off
     end.
 
 %% Cut between two characters: a UTF-8 continuation byte (10xxxxxx) never starts one, and
@@ -392,12 +408,12 @@ classify(Core, Ip, Claim) ->
     end,
     case vpndetection:lookup(maps:get(client, Core), Ip, Options) of
         {error, Error} ->
-            {ok, #{
+            {ok, withheld(Claim, #{
                 blocked => maps:get(fail_closed, Core),
                 ip => Ip,
                 result => undefined,
                 error => failed(Core, Error)
-            }};
+            })};
         {ok, Result} ->
             case report_verdict(Core, Claim, Result) of
                 {error, _} = Error -> Error;
@@ -464,8 +480,8 @@ due(Logged) ->
     (Last =:= 0 orelse Now - Last >= ?LOG_MS)
         andalso atomics:compare_exchange(Logged, 1, Last, Now) =:= ok.
 
-decide(#{condition := undefined}, Ip, _Claim, Result) ->
-    {ok, #{blocked => false, ip => Ip, result => Result, error => undefined}};
+decide(#{condition := undefined}, Ip, Claim, Result) ->
+    {ok, withheld(Claim, #{blocked => false, ip => Ip, result => Result, error => undefined})};
 decide(Core, Ip, Claim, Result) ->
     Condition = maps:get(condition, Core),
     case report_missing(Core, Claim, Condition, Result) of
@@ -473,8 +489,15 @@ decide(Core, Ip, Claim, Result) ->
             Error;
         ok ->
             Blocked = not verified(Claim, Result) andalso vpndetection_condition:matches(Condition, Result),
-            {ok, #{blocked => Blocked, ip => Ip, result => Result, error => undefined}}
+            {ok, withheld(Claim, #{blocked => Blocked, ip => Ip, result => Result, error => undefined})}
     end.
+
+%% An answer to a lookup sent without a crawler's agent has no verdict, just as on a
+%% plan that serves none, so the lookup says which it was.
+withheld(Claim, Lookup) when Claim =:= past; Claim =:= cut_off ->
+    Lookup#{agent_withheld => true};
+withheld(_Claim, Lookup) ->
+    Lookup.
 
 %% A crawler its operator vouches for, which `allow_bots' never refuses: by the
 %% verdict on the agent sent, or, where an address was past its agents, by the

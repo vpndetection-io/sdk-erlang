@@ -182,6 +182,62 @@ a_bogon_peer_with_a_crawler_agent_is_no_plan_gap_test_() ->
         ?assertEqual([], agents(Seen))
      end} || Peer <- [<<"127.0.0.1">>, <<"10.0.0.1">>, <<"::1">>], Action <- [error, warn]].
 
+%% An answer to a lookup sent without the agent has no verdict, just as on a plan
+%% that serves none, so the lookup says when the request named a crawler and its
+%% agent was not sent.
+a_crawler_agent_past_the_bound_is_said_to_be_withheld_test() ->
+    {Core, Seen, _} = core(#{allow_bots => true, block_condition => ?IS_BOT}, verified_any),
+    Found = [found(Core, crawler(N)) || N <- [1, 2, 3, 4, 5]],
+    ?assertEqual([absent, absent, absent, absent, true], [maps:get(agent_withheld, F, absent) || F <- Found]),
+    ?assertEqual([crawler(1), crawler(2), crawler(3), crawler(4), none], agents(Seen)),
+    %% An agent already claimed is still sent.
+    ?assertNot(maps:is_key(agent_withheld, found(Core, crawler(1)))),
+    %% Said with no condition configured too.
+    {Open, _, _} = core(#{allow_bots => true}, verified_any),
+    [found(Open, crawler(N)) || N <- [1, 2, 3, 4]],
+    ?assertMatch(#{agent_withheld := true, blocked := false}, found(Open, crawler(5))).
+
+a_name_the_cut_took_is_said_to_be_withheld_and_judged_as_none_test() ->
+    Late = <<(binary:copy(<<"x">>, 1100))/binary, " ", ?GOOGLEBOT/binary>>,
+    %% A verified bot address, which lets a request past the bound through but never
+    %% one that named none.
+    {Core, Seen, Warnings} = core(#{allow_bots => true, block_condition => ?IS_BOT},
+                                  {verified_any, #{<<"verified">> => true}}),
+    ?assertMatch(#{agent_withheld := true, blocked := true}, found(Core, Late)),
+    ?assertEqual([none], agents(Seen)),
+    ?assertEqual([], seen(Warnings)),
+    %% Cut, but the name survives the cut: sent, so not withheld.
+    Early = <<?GOOGLEBOT/binary, " ", (binary:copy(<<"x">>, 1100))/binary>>,
+    ?assertNot(maps:is_key(agent_withheld, found(Core, Early))),
+    ?assertEqual(binary:part(Early, 0, 1024), lists:last(agents(Seen))).
+
+a_failed_lookup_says_an_agent_was_withheld_too_test() ->
+    Refusing = fun(_Request) -> {ok, #{status => 400, headers => [], body => <<"{\"error\":\"no\"}">>}} end,
+    {ok, Core} = vpndetection_middleware:new(#{
+        allow_bots => true,
+        client => vpndetection:new(#{api_key => <<"k">>, http => Refusing, retries => 0, cache => false})
+    }),
+    Found = [found(Core, crawler(N)) || N <- [1, 2, 3, 4, 5]],
+    Late = found(Core, <<(binary:copy(<<"x">>, 1100))/binary, " ", ?GOOGLEBOT/binary>>),
+    [?assertMatch(#{error := #{kind := bad_request}}, F) || F <- [Late | Found]],
+    ?assertEqual([absent, absent, absent, absent, true], [maps:get(agent_withheld, F, absent) || F <- Found]),
+    ?assertMatch(#{agent_withheld := true}, Late),
+    vpndetection_middleware:close(Core).
+
+nothing_is_said_to_be_withheld_where_there_was_nothing_to_send_test() ->
+    Padding = binary:copy(<<"x">>, 1100),
+    Late = <<Padding/binary, " ", ?GOOGLEBOT/binary>>,
+    {On, _, _} = core(#{allow_bots => true}),
+    [?assertNot(maps:is_key(agent_withheld, found(On, Agent)))
+     || Agent <- [?CHROME, <<?CHROME/binary, " ", Padding/binary>>, <<>>]],
+    {ok, NoHeader} = vpndetection_middleware:evaluate(On, view(#{})),
+    ?assertNot(maps:is_key(agent_withheld, NoHeader)),
+    {Off, _, _} = core(#{}),
+    [begin
+         ?assertNot(maps:is_key(agent_withheld, found(On, Agent, <<"10.0.0.1">>))),
+         ?assertNot(maps:is_key(agent_withheld, found(Off, Agent)))
+     end || Agent <- [?GOOGLEBOT, Late]].
+
 %% Held an hour from an address's first agent, whatever is added after, and no
 %% more than a bounded number of addresses.
 a_cache_holds_claims_from_the_first_for_a_bounded_set_of_keys_test() ->

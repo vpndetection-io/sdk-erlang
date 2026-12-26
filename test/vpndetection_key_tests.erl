@@ -154,6 +154,28 @@ a_client_kept_across_a_restart_of_inets_looks_up_again_test_() ->
         end
     end}.
 
+%% A profile the application started may hold its proxy, which a restart of inets drops: the client
+%% does not start one without the proxy in the application's place.
+a_profile_the_application_started_is_not_started_again_for_it_test_() ->
+    {timeout, 60, fun() ->
+        %% As in a node whose application started the profile before any client was built.
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        _ = persistent_term:erase({vpndetection_http, own_profile}),
+        {ok, _} = inets:start(httpc, [{profile, vpndetection_httpc}]),
+        Client = vpndetection:new(#{api_key => ?KEY, base_url => "http://127.0.0.1:1", cache => false,
+                                    retries => 0}),
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        try
+            ?assertEqual({error, #{kind => network, retryable => true, message => <<"{httpc_failed,noproc}">>}},
+                         vpndetection:lookup(Client, <<"45.83.91.1">>)),
+            ?assertEqual(undefined, whereis(httpc_vpndetection_httpc))
+        after
+            ok = vpndetection_http:ensure_ready()
+        end
+    end}.
+
 %% httpc's connection handler crashes on this `Retry-After' and answers the stack it crashed with,
 %% whose top frame holds the arguments of the call that failed: after another crash, the request.
 a_crash_in_httpc_is_named_without_its_stack_test_() ->

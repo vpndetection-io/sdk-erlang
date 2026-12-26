@@ -69,6 +69,8 @@
 -define(PROFILE, vpndetection_httpc).
 %% The name httpc registers that profile's manager under.
 -define(MANAGER, httpc_vpndetection_httpc).
+%% Set once this library has started the profile, rather than found it running.
+-define(OWN_PROFILE, {?MODULE, own_profile}).
 %% How many idle connections to one host are kept for the next request. Past it a
 %% request opens a connection of its own and closes it, so none ever waits.
 -define(IDLE_CONNECTIONS, 64).
@@ -98,16 +100,19 @@ ensure_ready() ->
     start_profile().
 
 %% inets stopped and started again comes back without the profile, and a client that outlives the
-%% restart never calls `new/1', which started it. While inets is stopped this starts nothing.
+%% restart never calls `new/1', which started it. While inets is stopped this starts nothing. Nor
+%% where the application started the profile itself: a new one would lack its proxy, so the
+%% request would leave without it.
 restore_profile() ->
-    case whereis(?MANAGER) =:= undefined andalso whereis(httpc_profile_sup) =/= undefined of
+    case whereis(?MANAGER) =:= undefined andalso persistent_term:get(?OWN_PROFILE, false)
+         andalso whereis(httpc_profile_sup) =/= undefined of
         true -> start_profile();
         false -> ok
     end.
 
 start_profile() ->
     case inets:start(httpc, [{profile, ?PROFILE}]) of
-        {ok, _} -> ok;
+        {ok, _} -> persistent_term:put(?OWN_PROFILE, true);
         {error, {already_started, _}} -> ok
     end,
     %% `all', since inets older than the cap refuses to be asked for it by name.

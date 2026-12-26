@@ -392,7 +392,7 @@ whole(#{method := Method, url := Url, headers := Headers, timeout_ms := TimeoutM
         get -> {UrlString, HeaderList};
         post -> {UrlString, HeaderList, ContentType, maps:get(body, Request, <<>>)}
     end,
-    case httpc:request(Method, HttpcRequest, HttpOpts, [{body_format, binary}], ?PROFILE) of
+    case httpc_call(Method, HttpcRequest, HttpOpts, [{body_format, binary}]) of
         {ok, {{_Version, Status, _Phrase}, RespHeaders, Body}} ->
             {ok, #{status => Status, headers => normalize(RespHeaders), body => Body}};
         {error, Reason} ->
@@ -411,7 +411,7 @@ whole(#{method := Method, url := Url, headers := Headers, timeout_ms := TimeoutM
 stream(#{url := Url, headers := Headers, timeout_ms := TimeoutMs}, Sink) ->
     HttpOpts = [{timeout, infinity}, {connect_timeout, TimeoutMs}, {autoredirect, false} | autoretry()],
     Options = [{sync, false}, {stream, {self, once}}, {body_format, binary}, {receiver, self()}],
-    case httpc:request(get, httpc_request(Url, Headers), HttpOpts, Options, ?PROFILE) of
+    case httpc_call(get, httpc_request(Url, Headers), HttpOpts, Options) of
         {ok, Id} -> await_start(Id, Sink, TimeoutMs);
         {error, Reason} -> {error, Reason}
     end.
@@ -493,6 +493,22 @@ autoretry() ->
     catch
         _:_ -> []
     end.
+
+%% httpc raises rather than answers when a process of inets it calls is gone or dies under the
+%% call (inets stopped, say), and what it raises quotes the whole request: the `authorization'
+%% header, a form holding a token, a download link's signature. So only the fault's name is kept,
+%% as a `network' error like any other.
+httpc_call(Method, Request, HttpOpts, Options) ->
+    try
+        httpc:request(Method, Request, HttpOpts, Options, ?PROFILE)
+    catch
+        _:Reason -> {error, {httpc_failed, fault(Reason)}}
+    end.
+
+%% `noproc' of `{noproc, {gen_server, call, [_, Request]}}'.
+fault(Reason) when is_atom(Reason) -> Reason;
+fault({Reason, _}) -> fault(Reason);
+fault(_) -> unknown.
 
 httpc_request(Url, Headers) ->
     {binary_to_list(Url), [{binary_to_list(K), binary_to_list(V)} || {K, V} <- Headers]}.

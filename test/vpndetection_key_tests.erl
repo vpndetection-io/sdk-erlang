@@ -9,6 +9,8 @@
 -export([init/1, handle_call/3, handle_cast/2]).
 
 -define(KEY, <<"vpnd_kept-out-of-logs-5f2c">>).
+-define(TOKEN, <<"token_kept-out-of-logs-91ab">>).
+-define(SIGNATURE, "signature_kept-out-of-logs-3e07").
 
 a_client_and_a_middleware_core_print_without_the_key_test() ->
     Client = vpndetection:new(#{api_key => ?KEY, cache => false}),
@@ -89,6 +91,68 @@ a_client_kept_across_two_hot_loads_still_sends_its_key_test_() ->
         end
     end}.
 
+%% httpc raises rather than answers when a process of inets it calls is not there, and what it
+%% raises quotes the request: the Authorization header, a token in a form, a link's signature.
+%% Each call runs as a server's request does, so that a raise is a crash report in the log.
+a_call_while_inets_is_stopped_is_a_network_error_without_the_key_test_() ->
+    {timeout, 60, fun() ->
+        ok = vpndetection_http:ensure_ready(),
+        Options = #{api_key => ?KEY, base_url => "http://127.0.0.1:1", cache => false, retries => 0},
+        Client = vpndetection:new(Options),
+        Test = self(),
+        Counted = fun(Request) -> Test ! attempt, vpndetection_http:send(Request) end,
+        Retrying = vpndetection:new(Options#{retries := 2, http => Counted}),
+        Link = <<"http://127.0.0.1:1/file?signature=" ?SIGNATURE>>,
+        Sink = #{acc => [], fold => fun(Chunk, Chunks) -> {ok, [Chunk | Chunks]} end},
+        Path = filename:join(os:getenv("TMPDIR", "/tmp"), "vpndetection_inets_stopped.csv.gz"),
+        Calls = [
+            {lookup, fun() -> vpndetection:lookup(Client, <<"45.83.91.1">>) end},
+            {batch, fun() ->
+                maps:get(<<"45.83.91.1">>, vpndetection:lookup_batch(Client, [<<"45.83.91.1">>]))
+            end},
+            {database_list, fun() -> vpndetection:database_list(Client) end},
+            {download, fun() -> vpndetection:database_download(Client, <<"bogon_ip_v1">>, csvgz, Path) end},
+            {transfer, fun() -> vpndetection_http:get_stream(Client, Link, Sink, 0) end},
+            {token, fun() -> vpndetection:oauth_exchange_refresh_token(Client, <<"client">>, ?TOKEN) end},
+            {retried, fun() -> vpndetection:lookup(Retrying, <<"45.83.91.1">>) end}
+        ],
+        {Outcomes, Text} = logging(fun() ->
+            ok = application:stop(inets),
+            try
+                [{Name, in_a_request_process(Call)} || {Name, Call} <- Calls]
+            after
+                {ok, _} = application:ensure_all_started(inets),
+                ok = vpndetection_http:ensure_ready()
+            end
+        end),
+        assert_secrets_nowhere([Outcomes, Text]),
+        Stopped = {error, #{kind => network, retryable => true, message => <<"{httpc_failed,noproc}">>}},
+        ?assertEqual([{Name, Stopped} || {Name, _} <- Calls], Outcomes),
+        ?assertEqual(false, filelib:is_file(Path ++ ".part")),
+        %% Retried as any other network error is.
+        ?assertEqual(3, attempts())
+    end}.
+
+%% A process of inets dying under the call raises the same way.
+a_call_whose_httpc_manager_dies_under_it_is_a_network_error_without_the_key_test_() ->
+    {timeout, 60, fun() ->
+        Client = vpndetection:new(#{api_key => ?KEY, base_url => "http://127.0.0.1:1", cache => false,
+                                    retries => 0}),
+        Manager = whereis(httpc_vpndetection_httpc),
+        {Outcome, Text} = logging(fun() ->
+            ok = sys:suspend(Manager),
+            spawn(fun() -> await_request(Manager), exit(Manager, kill) end),
+            try
+                in_a_request_process(fun() -> vpndetection:lookup(Client, <<"45.83.91.1">>) end)
+            after
+                ok = vpndetection_http:ensure_ready()
+            end
+        end),
+        assert_secrets_nowhere([Outcome, Text]),
+        ?assertEqual({error, #{kind => network, retryable => true, message => <<"{httpc_failed,killed}">>}},
+                     Outcome)
+    end}.
+
 %%% ------------------------------------------------------------------- helpers
 
 init(State) ->
@@ -119,6 +183,57 @@ logged(Wait) ->
         {logged, _Level, Line} -> [Line, $\n | logged(Wait)]
     after Wait ->
         []
+    end.
+
+%% `Run', and everything logged while it ran and just after.
+logging(Run) ->
+    Handler = vpndetection_key_log,
+    ok = logger:add_handler(Handler, vpndetection_log_handler, #{level => all, config => #{pid => self()}}),
+    try
+        Outcome = Run(),
+        {Outcome, iolist_to_binary(logged(500))}
+    after
+        logger:remove_handler(Handler)
+    end.
+
+%% The answer of `Call' run in a `proc_lib' process, as a web server's request is.
+in_a_request_process(Call) ->
+    Test = self(),
+    {Pid, Monitor} = proc_lib:spawn_opt(fun() -> Test ! {answered, self(), Call()} end, [monitor]),
+    receive
+        {answered, Pid, Answer} ->
+            erlang:demonitor(Monitor, [flush]),
+            Answer;
+        {'DOWN', Monitor, process, Pid, Reason} ->
+            {crashed, Reason}
+    after 10000 ->
+        error(no_answer)
+    end.
+
+%% `~p' breaks a long string over lines, as `"Bearer vpnd_" "..."', so quotes and whitespace go
+%% before the search, which no secret here holds.
+assert_secrets_nowhere(Terms) ->
+    Text = iolist_to_binary([case Term of
+                                 _ when is_binary(Term) -> Term;
+                                 _ -> io_lib:format("~p", [Term])
+                             end || Term <- Terms]),
+    Squeezed = re:replace(Text, "[\"\\s]+", "", [global, {return, binary}]),
+    [?assertEqual({Secret, nomatch}, {Secret, binary:match(Squeezed, Secret)})
+     || Secret <- [?KEY, ?TOKEN, <<?SIGNATURE>>]].
+
+attempts() ->
+    receive
+        attempt -> 1 + attempts()
+    after 0 ->
+        0
+    end.
+
+%% Wait until the call to httpc's suspended manager is in its mailbox.
+await_request(Manager) ->
+    {messages, Messages} = process_info(Manager, messages),
+    case [Request || {'$gen_call', _, {request, Request}} <- Messages] of
+        [] -> timer:sleep(5), await_request(Manager);
+        _ -> ok
     end.
 
 %% One request, answered. A test that fails before sending one closes the listener.

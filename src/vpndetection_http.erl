@@ -67,6 +67,8 @@
 %% ipfamily, its own timeouts) does not silently reconfigure this client, and
 %% this client cannot reconfigure theirs. httpc options are per profile.
 -define(PROFILE, vpndetection_httpc).
+%% The name httpc registers that profile's manager under.
+-define(MANAGER, httpc_vpndetection_httpc).
 %% How many idle connections to one host are kept for the next request. Past it a
 %% request opens a connection of its own and closes it, so none ever waits.
 -define(IDLE_CONNECTIONS, 64).
@@ -93,6 +95,17 @@
 ensure_ready() ->
     {ok, _} = application:ensure_all_started(inets),
     {ok, _} = application:ensure_all_started(ssl),
+    start_profile().
+
+%% inets stopped and started again comes back without the profile, and a client that outlives the
+%% restart never calls `new/1', which started it. While inets is stopped this starts nothing.
+restore_profile() ->
+    case whereis(?MANAGER) =:= undefined andalso whereis(httpc_profile_sup) =/= undefined of
+        true -> start_profile();
+        false -> ok
+    end.
+
+start_profile() ->
     case inets:start(httpc, [{profile, ?PROFILE}]) of
         {ok, _} -> ok;
         {error, {already_started, _}} -> ok
@@ -426,7 +439,7 @@ await_start(Id, #{fold := Fold, acc := Acc}, IdleMs) ->
         {http, {Id, {{_Version, Status, _Phrase}, Headers, Body}}} ->
             {ok, #{status => Status, headers => normalize(Headers), body => Body}};
         {http, {Id, {error, Reason}}} ->
-            {error, Reason}
+            {error, named(Reason)}
     after IdleMs ->
         cancel(Id),
         {error, timeout}
@@ -449,7 +462,7 @@ drain(Id, Handler, Headers, Fold, Acc, Written, IdleMs) ->
         %% an error rather than an early `stream_end', so a truncated transfer
         %% fails instead of quietly producing a short file.
         {http, {Id, {error, Reason}}} ->
-            broke(Written, Reason)
+            broke(Written, named(Reason))
     after IdleMs ->
         cancel(Id),
         broke(Written, timeout)
@@ -500,10 +513,19 @@ autoretry() ->
 %% as a `network' error like any other.
 httpc_call(Method, Request, HttpOpts, Options) ->
     try
+        ok = restore_profile(),
         httpc:request(Method, Request, HttpOpts, Options, ?PROFILE)
+    of
+        {error, Returned} -> {error, named(Returned)};
+        Answer -> Answer
     catch
-        _:Reason -> {error, {httpc_failed, fault(Reason)}}
+        _:Raised -> {error, {httpc_failed, fault(Raised)}}
     end.
+
+%% A crash in httpc's connection handler is answered as `{shutdown, {{Class, Reason}, Stack}}', and
+%% the stack's top frame can hold the call's arguments, the request among them.
+named({shutdown, {{_Class, Reason}, Stack}}) when is_list(Stack) -> {httpc_failed, fault(Reason)};
+named(Reason) -> Reason.
 
 %% `noproc' of `{noproc, {gen_server, call, [_, Request]}}'.
 fault(Reason) when is_atom(Reason) -> Reason;

@@ -133,6 +133,46 @@ a_call_while_inets_is_stopped_is_a_network_error_without_the_key_test_() ->
         ?assertEqual(3, attempts())
     end}.
 
+%% inets comes back from a restart without the profile `new/1' started for the client.
+a_client_kept_across_a_restart_of_inets_looks_up_again_test_() ->
+    {timeout, 60, fun() ->
+        {ok, Listener} = gen_tcp:listen(0, [binary, {active, false}]),
+        {ok, Port} = inet:port(Listener),
+        Self = self(),
+        spawn(fun() -> serve(Listener, Self) end),
+        Client = vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
+                                    base_url => "http://127.0.0.1:" ++ integer_to_list(Port)}),
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        try
+            ?assertMatch({ok, #{ip := <<"45.83.91.1">>}}, vpndetection:lookup(Client, <<"45.83.91.1">>)),
+            ?assertEqual({ok, [{max_keep_alive_length, 0}]},
+                         httpc:get_options([max_keep_alive_length], vpndetection_httpc))
+        after
+            ok = vpndetection_http:ensure_ready(),
+            gen_tcp:close(Listener)
+        end
+    end}.
+
+%% httpc's connection handler crashes on this `Retry-After' and answers the stack it crashed with,
+%% whose top frame holds the arguments of the call that failed: after another crash, the request.
+a_crash_in_httpc_is_named_without_its_stack_test_() ->
+    {timeout, 60, fun() ->
+        {ok, Listener} = gen_tcp:listen(0, [binary, {active, false}]),
+        {ok, Port} = inet:port(Listener),
+        spawn(fun() -> [refuse_badly(Listener) || _ <- [lookup, transfer]] end),
+        Base = <<"http://127.0.0.1:", (integer_to_binary(Port))/binary>>,
+        Client = vpndetection:new(#{api_key => ?KEY, base_url => Base, cache => false, retries => 0}),
+        Sink = #{acc => [], fold => fun(Chunk, Chunks) -> {ok, [Chunk | Chunks]} end},
+        Named = {error, #{kind => network, retryable => true, message => <<"{httpc_failed,badarg}">>}},
+        try
+            ?assertEqual(Named, vpndetection:lookup(Client, <<"45.83.91.1">>)),
+            ?assertEqual(Named, vpndetection_http:get_stream(Client, <<Base/binary, "/file">>, Sink, 0))
+        after
+            gen_tcp:close(Listener)
+        end
+    end}.
+
 %% A process of inets dying under the call raises the same way.
 a_call_whose_httpc_manager_dies_under_it_is_a_network_error_without_the_key_test_() ->
     {timeout, 60, fun() ->
@@ -250,4 +290,11 @@ answer(Socket, Test, {ok, Request}) ->
                                "content-length: ", integer_to_list(byte_size(Body)), "\r\n\r\n", Body]),
     gen_tcp:close(Socket);
 answer(Socket, _Test, {error, _}) ->
+    gen_tcp:close(Socket).
+
+refuse_badly(Listener) ->
+    {ok, Socket} = gen_tcp:accept(Listener, 10000),
+    {ok, _} = gen_tcp:recv(Socket, 0, 10000),
+    ok = gen_tcp:send(Socket, "HTTP/1.1 503 Service Unavailable\r\nretry-after: 1x\r\ncontent-length: 0\r\n"
+                              "connection: close\r\n\r\n"),
     gen_tcp:close(Socket).

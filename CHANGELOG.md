@@ -2,6 +2,19 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.6.0 - 2026-12-26
+
+### Features
+
+- Middleware: say when a crawler's agent was withheld from the lookup ([`00b5566`](https://github.com/vpndetection-io/sdk-erlang/commit/00b5566319119f48ee84a2fd2bc46f426aa22387))
+- Middleware: recognize 8 more crawlers ([`ac78899`](https://github.com/vpndetection-io/sdk-erlang/commit/ac78899ef29821bc8fb9c21c9ebfbd343b020d2c))
+
+### Fixes
+
+- Keep the API key out of the error when inets is stopped ([`f170ccc`](https://github.com/vpndetection-io/sdk-erlang/commit/f170ccc32e9509c4e5f3a821deef3f2e98b0026b))
+- Look up again after inets restarts, and name a crash in httpc without its stack ([`c1f552a`](https://github.com/vpndetection-io/sdk-erlang/commit/c1f552ac579849647308db340f4fcc1bd7180868))
+- Refuse a lookup answer holding null inside a detail ([`32429eb`](https://github.com/vpndetection-io/sdk-erlang/commit/32429ebeaf9e558e8fe28c3169c877ce715a8e88))
+
 ## 4.5.0 - 2026-12-25
 
 ### Features

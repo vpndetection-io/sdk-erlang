@@ -103,7 +103,7 @@ One pattern can reach inside an object: `{ok, #{vpn := #{provider_name := Name}}
 
 ## The same door in Elixir
 
-Add `{:vpndetection, "~> 4.5"}` to `deps` in `mix.exs`, and the module is `:vpndetection`. Mix puts it in your releases by itself.
+Add `{:vpndetection, "~> 4.6"}` to `deps` in `mix.exs`, and the module is `:vpndetection`. Mix puts it in your releases by itself.
 
 ```elixir
 defmodule ChatDoor do

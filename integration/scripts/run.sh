@@ -106,12 +106,13 @@ function inImage() {
 }
 
 # Named here rather than counted, so a tier that silently lost its secret reads
-# as a missing key instead of as a smaller ladder.
+# as a missing key instead of as a smaller ladder. A blank key counts as missing,
+# as it does for the suite.
 function reportTiers() {
     local present=() absent=() tier var
     for tier in "${TIERS[@]}" ; do
         var="VPNDETECTION_STAGING_KEY_$(echo "$tier" | tr '[:lower:]' '[:upper:]')"
-        if [ -n "${!var:-}" ] ; then
+        if [[ "${!var:-}" =~ [^[:space:]] ]] ; then
             present+=("$tier")
         else
             absent+=("$tier")

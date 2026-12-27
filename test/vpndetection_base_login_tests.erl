@@ -85,6 +85,19 @@ an_at_sign_past_the_host_is_no_login_test() ->
     ?assertEqual(<<"https://proxy.example.com/a@b">>, maps:get(base_url, Client)),
     ?assertMatch({ok, <<"https://proxy.example.com/a@b/oauth/authorize?", _/binary>>}, sign_in_link(Client)).
 
+%% A custom transport takes any base URL, so an `@' in its path is no login, and a login with
+%% no scheme goes back where it was.
+an_unusual_base_url_keeps_its_host_test() ->
+    Http = fun(_) -> {error, x} end,
+    Path = vpndetection:new(#{base_url => <<"https://proxy.example.com/my team@corp">>, cache => false,
+                              http => Http}),
+    ?assertEqual(<<"https://proxy.example.com/my team@corp">>, vpndetection_http:base_url(Path)),
+    ?assertMatch({ok, <<"https://proxy.example.com/my team@corp/oauth/", _/binary>>}, sign_in_link(Path)),
+    Bare = <<"user:s3cret@example.com//v1">>,
+    Login = vpndetection:new(#{base_url => Bare, cache => false, http => Http}),
+    ?assertEqual(<<"example.com//v1">>, maps:get(base_url, Login)),
+    ?assertEqual(Bare, vpndetection_http:base_url(Login)).
+
 sign_in_link(Client) ->
     vpndetection:oauth_authorization_url(Client, <<"id">>, <<"https://a.test/cb">>, <<"c">>).
 

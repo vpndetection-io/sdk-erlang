@@ -344,9 +344,11 @@ sendable(Url, Login) ->
         _:_ -> false
     end.
 
-%% Whatever stands before the last `@' is taken for the login.
+%% Whatever stands before the last `@' is taken for the login, where the text up to the first
+%% `/', `?' or `#' holds a `:' or an `@'. Without one it is a host, and the `@' is in the path.
 unsendable(Url) ->
-    case re:run(Url, <<"^((?:[^/@]*//)?)(.*)@([^@]*)$">>, [dotall, {capture, all_but_first, binary}]) of
+    Pattern = <<"^((?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?))(?=[^/?#]*[:@])(.*)@([^@]*)$">>,
+    case re:run(Url, Pattern, [dotall, {capture, all_but_first, binary}]) of
         {match, [Prefix, Login, Rest]} -> {<<Prefix/binary, Rest/binary>>, Login, false};
         nomatch -> {Url, undefined, true}
     end.
@@ -359,7 +361,7 @@ base_url(#{base_url := BaseUrl} = Client) ->
         undefined ->
             BaseUrl;
         Login ->
-            {match, [Prefix, Rest]} = re:run(BaseUrl, <<"^((?:[^/@]*//)?)(.*)$">>,
+            {match, [Prefix, Rest]} = re:run(BaseUrl, <<"^((?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?)(.*)$">>,
                                              [dotall, {capture, all_but_first, binary}]),
             <<Prefix/binary, (Login())/binary, "@", Rest/binary>>
     end.

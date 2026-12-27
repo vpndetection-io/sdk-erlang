@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.6.1 - 2026-12-27
+
+### Features
+
+- Middleware: recognize 4 more crawlers ([`8aa0478`](https://github.com/vpndetection-io/sdk-erlang/commit/8aa04781403105a38e9d916673a1c3c47fdf90e0))
+
+### Fixes
+
+- Middleware: log a 404 as a wrong base URL ([`9f23a0a`](https://github.com/vpndetection-io/sdk-erlang/commit/9f23a0a27098aec91459273bda1760f14ce59c0b))
+- Keep a base URL's user and password out of printed clients and sign-in links ([`3c05fda`](https://github.com/vpndetection-io/sdk-erlang/commit/3c05fdab00d8aa6d82d969cd0bfc722ad3400934))
+
 ## 4.6.0 - 2026-12-26
 
 ### Features

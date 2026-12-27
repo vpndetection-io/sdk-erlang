@@ -73,9 +73,10 @@
     %% Block when the lookup itself fails. Our outage should not become yours.
     %% Either way a failed lookup is logged by its kind, each at most once a minute:
     %% a refused key (`unauthorized', `forbidden') and a spent quota with
-    %% logger:error/1, and a failure that passes by itself (`network',
-    %% `server_error', `rate_limited') through `on_warn'. A `bad_request', which a
-    %% visitor can cause, is not logged.
+    %% logger:error/1, and so is a 404, which says the base URL is wrong. A failure
+    %% that passes by itself (`network', `server_error', `rate_limited') goes through
+    %% `on_warn'. Any other `bad_request', which a visitor can cause, is not logged,
+    %% and neither is a 404 for an address with an IPv6 zone, which a visitor writes.
     fail_closed => boolean(),
     %% Send the request's own User-Agent with its lookup when it names a crawler,
     %% and never refuse a request whose answer's `user_agent' verdict is
@@ -304,9 +305,9 @@ crawler_pattern() ->
 %% request is let through, a spent quota's `quota_exceeded' (the 429, or an answer with
 %% `cap_reached' true, if one ever comes) among them: nothing is attached, no condition
 %% is evaluated, and `fail_closed' refuses it as it refuses any failed lookup. A spent
-%% quota and a refused key are logged at error level and a network failure, a server
-%% fault or a rate limit as a warning, each naming its kind, at most once a minute per
-%% core. What CAN fail is a misconfiguration - a condition naming a member the plan
+%% quota, a refused key and a wrong base URL (a 404) are logged at error level and a
+%% network failure, a server fault or a rate limit as a warning, each naming its kind,
+%% at most once a minute per core. What CAN fail is a misconfiguration - a condition naming a member the plan
 %% does not serve, or `allow_bots' sending an agent that is answered no verdict, with
 %% `on_missing_field' set to `error'.
 -spec evaluate(core(), vpndetection_selectors:view()) ->
@@ -412,7 +413,7 @@ classify(Core, Ip, Claim) ->
                 blocked => maps:get(fail_closed, Core),
                 ip => Ip,
                 result => undefined,
-                error => failed(Core, Error)
+                error => failed(Core, Ip, Error)
             })};
         {ok, Result} ->
             case report_verdict(Core, Claim, Result) of
@@ -424,15 +425,35 @@ classify(Core, Ip, Claim) ->
 %% A capped answer is a failed lookup that carried an answer: the answer goes no
 %% further than the log line, so nothing of it rides on the request. A spent quota's
 %% 429 carries none and is logged the same way, once a minute for the two together.
-failed(Core, #{kind := quota_exceeded, result := _} = Error) ->
+failed(Core, _Ip, #{kind := quota_exceeded, result := _} = Error) ->
     log_capped(Core),
     maps:remove(result, Error);
-failed(Core, #{kind := quota_exceeded} = Error) ->
+failed(Core, _Ip, #{kind := quota_exceeded} = Error) ->
     log_capped(Core),
     Error;
-failed(Core, #{kind := Kind} = Error) ->
+%% The API answers no address with a 404, so one says the base URL is wrong. A zoned
+%% address is sent with its zone, free text a visitor may write, and a gateway may
+%% answer that path 404, so its 404 says nothing.
+failed(Core, Ip, #{kind := bad_request, status := 404} = Error) ->
+    case vpndetection_bogon:unzoned(Ip) =:= Ip of
+        true -> log_wrong_base_url(Core);
+        false -> ok
+    end,
+    Error;
+failed(Core, _Ip, #{kind := Kind} = Error) ->
     log_failed(Core, Kind),
     Error.
+
+%% On the refused key's clock, since both say that nobody is being checked.
+log_wrong_base_url(#{refused_logged := Logged} = Core) ->
+    case due(Logged) of
+        true ->
+            logger:error(<<"vpndetection: bad_request: the API answered 404, which it never does for an "
+                           "address, so check the base URL. This request was ", (outcome(Core))/binary,
+                           " without being checked (logged at most once a minute).">>);
+        false ->
+            ok
+    end.
 
 log_capped(#{capped_logged := Logged}) ->
     case due(Logged) of
@@ -443,7 +464,7 @@ log_capped(#{capped_logged := Logged}) ->
 %% A line names the kind and what became of the request, and nothing else, since a
 %% message, an address or a header could hold anything. A refused key stays refused
 %% until someone acts, so it is an error, and the rest pass by themselves. A
-%% `bad_request' is not logged, since a visitor can cause one.
+%% `bad_request' with no 404 is not logged, since a visitor can cause one.
 log_failed(#{refused_logged := Logged} = Core, Kind)
   when Kind =:= unauthorized; Kind =:= forbidden ->
     case due(Logged) of

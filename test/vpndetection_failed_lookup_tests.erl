@@ -206,3 +206,18 @@ seen(Pid) ->
 corpus(Section) ->
     {ok, Raw} = file:read_file("testdata/testdata.json"),
     maps:get(Section, maps:get(<<"middleware">>, json:decode(Raw))).
+
+%% A zoned address is sent with its zone, free text a visitor may write, so its 404 says
+%% nothing of the base URL and does not spend the minute of the line that does.
+a_404_to_a_zoned_address_logs_nothing_test() ->
+    with_log(fun() ->
+        Http = fun(_Request) -> {ok, #{status => 404, headers => [], body => <<"{}">>}} end,
+        {ok, Core} = vpndetection_middleware:new(#{client => client(Http),
+                                                   ip_selector => vpndetection_selectors:header(<<"x-ip">>)}),
+        Zoned = view(#{<<"x-ip">> => <<"2606:4700:4700::1111%x/y">>}),
+        ?assertMatch({ok, #{blocked := false, error := #{status := 404}}},
+                     vpndetection_middleware:evaluate(Core, Zoned)),
+        ?assertEqual([], logged()),
+        {ok, _} = vpndetection_middleware:evaluate(Core, view(#{<<"x-ip">> => <<"2606:4700:4700::1111">>})),
+        ?assertMatch([{error, _}], logged())
+    end).

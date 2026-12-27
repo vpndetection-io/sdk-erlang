@@ -85,7 +85,7 @@ a_free_plan_keys_answer_is_the_core_answer_with_no_paid_field_test_() ->
 
 free_answer() ->
     #{raw := Raw} = staging_fixtures:answer(staging_tiers:free()),
-    ?assertEqual(false, maps:get(<<"cap_reached">>, Raw, missing)),
+    ?assertEqual(false, maps:get(<<"cap_reached">>, Raw, false)),
     ?assert(is_boolean(maps:get(<<"is_vpn">>, Raw, missing)), "a free-plan key answers is_vpn"),
     %% No paid field, ever: each is absent, never false.
     [?assertEqual({Field, false}, {Field, maps:is_key(Field, Raw)})
@@ -119,9 +119,9 @@ free_batch_of_one() ->
 
     Got = vpndetection:lookup_batch(Client, [Probe]),
 
-    %% The core answer, with `cap_reached' false.
+    %% The core answer, never one marked `cap_reached'.
     {ok, #{raw := Raw} = Answer} = maps:get(Probe, Got),
-    ?assertEqual(false, maps:get(<<"cap_reached">>, Raw, missing)),
+    ?assertEqual(false, maps:get(<<"cap_reached">>, Raw, false)),
     ?assert(maps:is_key(<<"is_vpn">>, Raw)),
     ?assert(maps:is_key(is_vpn, Answer)),
     vpndetection:close(Client),

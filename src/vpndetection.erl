@@ -51,7 +51,9 @@
 -define(LOOKUP, {whole, lookup_shape()}).
 
 -opaque client() :: #{
+    %% Never holds a login: `login' does, as a fun, so that printing the client shows neither.
     base_url := binary(),
+    login => fun(() -> binary()) | undefined,
     %% A fun, so that printing the client never shows the key.
     api_key := fun(() -> binary()) | undefined,
     cache := vpndetection_cache:cache() | undefined,
@@ -126,6 +128,13 @@ new() ->
 %% or the crash report of a process that keeps one as its state, never shows it, and
 %% a client kept while a newer version of the library is loaded still sends it.
 %%
+%% A login in `base_url' (`https://user:password@host') is sent as httpc sends one, as
+%% Basic auth in place of the API key (none at all for a password holding a `:'), and is
+%% left out of a printed client and of {@link oauth_authorization_url/5}'s link. One the
+%% default transport cannot send (holding a space, say) raises
+%% `{badarg, {base_url, unsendable_login}}' here, without showing it, and a `base_url'
+%% that is no text raises `{badarg, {base_url, not_text}}'.
+%%
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
 %% `cache' `false' or a map whose `max' and `ttl_ms' are integers of 1 or more;
@@ -161,12 +170,14 @@ new(Options) ->
     CacheOptions = maps:get(cache, Options, #{}),
     check_cache(CacheOptions),
     Key = api_key(maps:get(api_key, Options, undefined)),
+    {BaseUrl, Login} = base_url(Options),
     case maps:is_key(http, Options) of
         false -> vpndetection_http:ensure_ready();
         true -> ok
     end,
     #{
-        base_url => trim_slashes(bin(maps:get(base_url, Options, ?DEFAULT_BASE_URL))),
+        base_url => BaseUrl,
+        login => Login,
         api_key => Key,
         cache => cache(CacheOptions),
         concurrency => Concurrency,
@@ -1320,6 +1331,25 @@ api_key(Key) ->
         {<<>>, _} -> undefined;
         {_, false} -> vpndetection_key:wrap(Trimmed);
         {_, true} -> erlang:error({badarg, {api_key, control_character}})
+    end.
+
+%% The base URL apart from its login, which is held as the key is. A login httpc cannot send
+%% would fail every call, so it is refused here, without the URL.
+base_url(Options) ->
+    Url = try
+        trim_slashes(bin(maps:get(base_url, Options, ?DEFAULT_BASE_URL)))
+    catch
+        %% The stack of a failed conversion holds the URL, and so any login.
+        error:_ -> erlang:error({badarg, {base_url, not_text}})
+    end,
+    case vpndetection_http:split_login(Url) of
+        {Bare, undefined, _} ->
+            {Bare, undefined};
+        {Bare, Login, Sendable} ->
+            case Sendable orelse maps:is_key(http, Options) of
+                true -> {Bare, vpndetection_key:wrap(Login)};
+                false -> erlang:error({badarg, {base_url, unsendable_login}})
+            end
     end.
 
 %% Refused here without the value: the `function_clause' or `badarg' of converting one that

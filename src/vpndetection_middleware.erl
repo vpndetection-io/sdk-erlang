@@ -808,7 +808,13 @@ client(Options) ->
             {error, {bad_option, timeout_ms, Value,
                      <<"timeout_ms must be infinity or an integer of milliseconds from 1 to 4294967295">>}};
         error:{badarg, {retries, Value}} ->
-            {error, {bad_option, retries, Value, <<"retries must be an integer of 0 or more">>}}
+            {error, {bad_option, retries, Value, <<"retries must be an integer of 0 or more">>}};
+        %% The reason stands for the value: the URL may hold a password.
+        error:{badarg, {base_url, not_text}} ->
+            {error, {bad_option, base_url, not_text, <<"base_url must be a binary or a string">>}};
+        error:{badarg, {base_url, unsendable_login}} ->
+            {error, {bad_option, base_url, unsendable_login,
+                     <<"base_url holds a user and password the default transport cannot send">>}}
     end.
 
 %% A `client' or a `base_url' that is `undefined', `null' or `nil' is left out as if

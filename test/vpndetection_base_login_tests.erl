@@ -1,0 +1,119 @@
+%% A user and password in a base URL go with each request, and never into what the library
+%% prints or the link it hands to a visitor's browser.
+-module(vpndetection_base_login_tests).
+
+-include_lib("eunit/include/eunit.hrl").
+
+-define(IP, <<"45.83.91.1">>).
+-define(SECRET, <<"kept-out-of-logs-7d3a">>).
+
+a_login_is_sent_and_never_printed_or_linked_test() ->
+    Ref = make_ref(),
+    {Port, Listener} = origin(Ref),
+    Base = <<"http://user:", ?SECRET/binary, "@127.0.0.1:", (integer_to_binary(Port))/binary, "/">>,
+    Client = vpndetection:new(#{base_url => Base, cache => false, retries => 0}),
+    ?assertMatch({ok, #{ip := ?IP}}, vpndetection:lookup(Client, ?IP)),
+    %% Tagged with this test's own ref: other modules' tests run in the same process and leave
+    %% messages of theirs behind.
+    Sent = receive {Ref, Request} -> Request after 5000 -> none end,
+    Basic = base64:encode(<<"user:", ?SECRET/binary>>),
+    ?assertNotEqual(nomatch, binary:match(Sent, <<"Basic ", Basic/binary>>)),
+    {ok, Core} = vpndetection_middleware:new(#{base_url => Base}),
+    [?assertEqual(nomatch, binary:match(printed(Term), ?SECRET)) || Term <- [Client, Core]],
+    ?assertMatch({ok, <<"http://127.0.0.1:", _/binary>>}, sign_in_link(Client)),
+    vpndetection_middleware:close(Core),
+    gen_tcp:close(Listener).
+
+a_login_for_the_oauth_host_is_left_out_of_the_link_alone_test() ->
+    Client = vpndetection:new(#{base_url => <<"https://", ?SECRET/binary, "@auth.example.com/x">>}),
+    ?assertEqual({ok, <<"https://auth.example.com/x/oauth/authorize?response_type=code&client_id=id"
+                        "&redirect_uri=https%3A%2F%2Fa.test%2Fcb&code_challenge=c&code_challenge_method=S256">>},
+                 sign_in_link(Client)),
+    ?assertEqual(<<"https://", ?SECRET/binary, "@auth.example.com/x/.well-known/a">>,
+                 url(vpndetection_http:oauth_request(Client, <<"/.well-known/a">>, undefined))),
+    vpndetection:close(Client).
+
+%% A client kept from an older release holds its login in the URL.
+a_link_from_a_client_built_by_an_older_release_holds_no_login_test() ->
+    New = vpndetection:new(#{cache => false}),
+    Old = maps:remove(login, New#{base_url := <<"https://user:", ?SECRET/binary, "@auth.example.com">>}),
+    {ok, Link} = sign_in_link(Old),
+    ?assertEqual(nomatch, binary:match(Link, ?SECRET)).
+
+a_login_the_transport_cannot_send_is_refused_without_printing_it_test_() ->
+    [{binary_to_list(Base), fun() ->
+        Raised = try vpndetection:new(#{base_url => Base}) of
+            _ -> built
+        catch
+            Class:Reason:Stack -> {Class, Reason, Stack}
+        end,
+        ?assertMatch({error, {badarg, {base_url, unsendable_login}}, _}, Raised),
+        ?assertEqual(nomatch, binary:match(printed(Raised), <<"s3cret">>)),
+        %% A transport of the caller's own may send it, so only the default one refuses.
+        Custom = vpndetection:new(#{base_url => Base, cache => false, http => fun(_) -> {error, x} end}),
+        ?assertEqual(nomatch, binary:match(printed(Custom), <<"s3cret">>)),
+        {ok, Link} = sign_in_link(Custom),
+        ?assertEqual(nomatch, binary:match(Link, <<"s3cret">>))
+     end} || Base <- [<<"http://user:s3cret pw@example.com">>, <<"http://user:s3cret/pw@example.com">>,
+                      <<"http://user:s3cret@pw@example.com">>, <<"http://user:s3cret#pw@example.com">>,
+                      <<"http://user:s3cret?pw@example.com">>, <<"http://user:s3cret%zz@example.com">>,
+                      <<"ftp://user:s3cret@example.com">>, <<"user:s3cret@example.com">>,
+                      <<"//user:s3cret@example.com">>, <<"http://us", 233, "r:s3cret@example.com">>,
+                      <<"http://user:s3cret%E9@example.com">>, <<"http://user:s3cret%E2%82%AC@example.com">>]].
+
+a_login_holding_a_percent_escape_httpc_decodes_is_taken_test() ->
+    Client = vpndetection:new(#{base_url => <<"http://us%40er:s3cret%C3%A9@example.com">>, cache => false}),
+    ?assertEqual(<<"http://example.com">>, maps:get(base_url, Client)).
+
+a_middleware_given_such_a_base_url_answers_an_error_without_it_test() ->
+    Got = vpndetection_middleware:new(#{base_url => <<"http://user:s3cret pw@example.com">>}),
+    ?assertMatch({error, {bad_option, base_url, unsendable_login, _}}, Got),
+    ?assertEqual(nomatch, binary:match(printed(Got), <<"s3cret">>)).
+
+a_base_url_that_is_no_text_is_refused_without_printing_it_test() ->
+    Raised = try vpndetection:new(#{base_url => "http://user:s3cret" ++ [8364] ++ "@example.com"}) of
+        _ -> built
+    catch
+        Class:Reason:Stack -> {Class, Reason, Stack}
+    end,
+    ?assertMatch({error, {badarg, {base_url, not_text}}, _}, Raised),
+    ?assertEqual(nomatch, binary:match(printed(Raised), <<"s3cret">>)).
+
+an_at_sign_past_the_host_is_no_login_test() ->
+    Client = vpndetection:new(#{base_url => <<"https://proxy.example.com/a@b">>, cache => false,
+                                http => fun(_) -> {error, x} end}),
+    ?assertEqual(<<"https://proxy.example.com/a@b">>, maps:get(base_url, Client)),
+    ?assertMatch({ok, <<"https://proxy.example.com/a@b/oauth/authorize?", _/binary>>}, sign_in_link(Client)).
+
+sign_in_link(Client) ->
+    vpndetection:oauth_authorization_url(Client, <<"id">>, <<"https://a.test/cb">>, <<"c">>).
+
+url(#{url := Url}) ->
+    Url.
+
+printed(Term) ->
+    unicode:characters_to_binary(io_lib:format("~0p", [Term])).
+
+%% Answers one lookup, handing the test the request as it arrived.
+origin(Ref) ->
+    {ok, Listener} = gen_tcp:listen(0, [binary, {active, false}, {ip, {127, 0, 0, 1}}]),
+    {ok, Port} = inet:port(Listener),
+    Test = self(),
+    Body = iolist_to_binary(json:encode(vpndetection_stub:answer(?IP))),
+    spawn(fun() ->
+        {ok, Socket} = gen_tcp:accept(Listener),
+        Test ! {Ref, head(Socket, <<>>)},
+        ok = gen_tcp:send(Socket, ["HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: ",
+                                   integer_to_list(byte_size(Body)), "\r\n\r\n", Body])
+    end),
+    {Port, Listener}.
+
+%% A request's header lines, which may arrive in more than one read.
+head(Socket, Read) ->
+    case binary:match(Read, <<"\r\n\r\n">>) of
+        nomatch ->
+            {ok, More} = gen_tcp:recv(Socket, 0, 5000),
+            head(Socket, <<Read/binary, More/binary>>);
+        _ ->
+            Read
+    end.

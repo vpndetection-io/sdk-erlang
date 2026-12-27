@@ -191,14 +191,16 @@ poll(Client, ClientId, Code, Options, {Wait, Now, Deadline} = Clock, Interval) -
 %% no UTF-8 form, is the caller's `bad_request'.
 -spec authorization_url(map(), [{binary(), term()}], [{binary(), term()}]) ->
     {ok, binary()} | {error, vpndetection_error:error()}.
-authorization_url(#{base_url := BaseUrl}, Required, Optional) ->
+authorization_url(Client, Required, Optional) ->
     try
         Params = [{<<"response_type">>, <<"code">>}]
             ++ [{Name, required(Name, Value)} || {Name, Value} <- Required]
             ++ [{<<"code_challenge_method">>, ?PKCE_METHOD}]
             ++ [{Name, Utf8} || {Name, Value} <- Optional, Utf8 <- [utf8(Name, Value)], Utf8 =/= <<>>],
         Query = lists:join(<<"&">>, [[Name, <<"=">>, percent_encode(Value)] || {Name, Value} <- Params]),
-        {ok, iolist_to_binary([BaseUrl, <<"/oauth/authorize?">>, Query])}
+        %% The link goes to a visitor's browser, so it never holds the base URL's login.
+        Base = vpndetection_http:without_login(vpndetection_http:base_url(Client)),
+        {ok, iolist_to_binary([Base, <<"/oauth/authorize?">>, Query])}
     catch
         throw:{bad_argument, Message} ->
             {error, #{kind => bad_request, retryable => false, message => Message}}

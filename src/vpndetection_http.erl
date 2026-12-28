@@ -8,7 +8,7 @@
 
 -export([ensure_ready/0, httpc_fun/0, get_json/5, post_json/5, get_redirect/4, get_stream/4, escape/1, conforms/2]).
 -export([oauth_request/3, oauth_json_request/3, oauth/4]).
--export([split_login/1, base_url/1, without_login/1]).
+-export([split_login/1, base_url/1, without_login/1, port_fits/1]).
 %% The default transport, which a client names by module so a release upgrade keeps it working.
 -export([send/1]).
 
@@ -389,6 +389,18 @@ without_login(Url) ->
     {Bare, _Login, _Sendable} = split_login(Url),
     Bare.
 
+%% @private
+%% Whether a URL's port is one TCP has. httpc takes a larger one, over plain HTTP crashing on it
+%% and leaving the call to wait out its timeout. A URL that does not parse is httpc's to refuse.
+-spec port_fits(binary()) -> boolean().
+port_fits(Url) ->
+    try uri_string:parse(Url) of
+        #{port := Port} when is_integer(Port) -> Port =< 65535;
+        _ -> true
+    catch
+        _:_ -> true
+    end.
+
 %% @doc `oauth_request/3' POSTing a JSON body, `/oauth/register''s. With no
 %% content-type header among them, `whole/1' sends the body as JSON.
 -spec oauth_json_request(map(), binary(), iodata()) -> request().
@@ -479,9 +491,15 @@ get_stream(Client, Url, Sink, Retries) ->
 
 %% @private
 -spec send(request()) -> response().
-send(#{sink := Sink} = Request) ->
+send(#{url := Url} = Request) ->
+    case port_fits(Url) of
+        true -> over_httpc(Request);
+        false -> {error, port_out_of_range}
+    end.
+
+over_httpc(#{sink := Sink} = Request) ->
     stream(Request, Sink);
-send(Request) ->
+over_httpc(Request) ->
     whole(Request).
 
 whole(#{method := Method, url := Url, headers := Headers, timeout_ms := TimeoutMs} = Request) ->

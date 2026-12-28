@@ -814,7 +814,9 @@ client(Options) ->
             {error, {bad_option, base_url, not_text, <<"base_url must be a binary or a string">>}};
         error:{badarg, {base_url, unsendable_login}} ->
             {error, {bad_option, base_url, unsendable_login,
-                     <<"base_url holds a user and password the default transport cannot send">>}}
+                     <<"base_url holds a user and password the default transport cannot send">>}};
+        error:{badarg, {base_url, port_out_of_range}} ->
+            {error, {bad_option, base_url, port_out_of_range, <<"base_url's port is past 65535">>}}
     end.
 
 %% A `client' or a `base_url' that is `undefined', `null' or `nil' is left out as if

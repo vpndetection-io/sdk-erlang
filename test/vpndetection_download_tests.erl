@@ -234,6 +234,39 @@ an_unwritable_destination_fails_before_anything_is_requested_test_() ->
         done(Origin, Client, undefined)
     end}.
 
+%% httpc takes such a port, and over plain HTTP crashed on it, logging a report and leaving the
+%% call to wait out its whole timeout.
+a_link_with_a_port_past_65535_ends_at_once_test_() ->
+    {timeout, 60, fun() ->
+        {ok, Listener} = gen_tcp:listen(0, [binary, {active, false}, {ip, {127, 0, 0, 1}}]),
+        {ok, Port} = inet:port(Listener),
+        spawn(fun() ->
+            {ok, Socket} = gen_tcp:accept(Listener),
+            {ok, _} = gen_tcp:recv(Socket, 0, 5000),
+            ok = gen_tcp:send(Socket, "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1:70000/f?signature=s3cret"
+                                      "\r\nconnection: close\r\ncontent-length: 0\r\n\r\n")
+        end),
+        Client = vpndetection:new(#{base_url => "http://127.0.0.1:" ++ integer_to_list(Port),
+                                    api_key => <<"k">>, retries => 0, timeout_ms => 30000}),
+        Path = scratch("port.csv.gz"),
+        Handler = vpndetection_port_log,
+        ok = logger:add_handler(Handler, vpndetection_log_handler, #{level => error, config => #{pid => self()}}),
+        try
+            Started = erlang:monotonic_time(millisecond),
+            Got = vpndetection:database_download(Client, <<"dataset">>, csvgz, Path),
+            Took = erlang:monotonic_time(millisecond) - Started,
+            ?assertEqual({error, #{kind => network, retryable => false,
+                                   message => <<"the URL's port is past 65535">>}}, Got),
+            ?assert(Took < 5000),
+            ?assertEqual(none, receive {logged, _, Line} -> Line after 500 -> none end),
+            ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>))
+        after
+            logger:remove_handler(Handler),
+            gen_tcp:close(Listener),
+            vpndetection:close(Client)
+        end
+    end}.
+
 origin() ->
     Origin = vpndetection_origin:start(#{}),
     Client = vpndetection:new(#{base_url => vpndetection_origin:base_url(Origin),

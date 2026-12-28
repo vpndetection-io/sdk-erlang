@@ -101,6 +101,9 @@ from_transport({transfer_failed, Written, Reason}) ->
     #{kind => network, retryable => false,
       message => iolist_to_binary(io_lib:format("the transfer failed after ~b bytes: ~p",
                                                 [Written, Reason]))};
+%% Nothing can connect to it however often it is asked, so it is not tried again.
+from_transport(port_out_of_range) ->
+    #{kind => network, message => <<"the URL's port is past 65535">>, retryable => false};
 from_transport(Reason) ->
     #{kind => network, message => iolist_to_binary(io_lib:format("~p", [Reason])), retryable => true}.
 

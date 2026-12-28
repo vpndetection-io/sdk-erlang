@@ -135,8 +135,9 @@ new() ->
 %% with one, every API request carries the key and no login. It is
 %% left out of a printed client and of {@link oauth_authorization_url/5}'s link. One the
 %% default transport cannot send (holding a space, say) raises
-%% `{badarg, {base_url, unsendable_login}}' here, without showing it, and a `base_url'
-%% that is no text raises `{badarg, {base_url, not_text}}'.
+%% `{badarg, {base_url, unsendable_login}}' here, without showing it, one with a port past
+%% 65535 raises `{badarg, {base_url, port_out_of_range}}', and a `base_url' that is no text
+%% raises `{badarg, {base_url, not_text}}'.
 %%
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
@@ -1363,10 +1364,14 @@ base_url(Options) ->
         error:_ -> erlang:error({badarg, {base_url, not_text}})
     end,
     {Bare, Login, Sendable} = vpndetection_http:split_login(Url),
-    case Sendable orelse maps:is_key(http, Options) of
+    {Kept, Held} = case Sendable orelse maps:is_key(http, Options) of
         false -> erlang:error({badarg, {base_url, unsendable_login}});
         true when Login =:= undefined -> {Bare, undefined};
         true -> {Bare, vpndetection_key:wrap(Login)}
+    end,
+    case maps:is_key(http, Options) orelse vpndetection_http:port_fits(Kept) of
+        true -> {Kept, Held};
+        false -> erlang:error({badarg, {base_url, port_out_of_range}})
     end.
 
 %% Refused here without the value: the `function_clause' or `badarg' of converting one that

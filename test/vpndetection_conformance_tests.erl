@@ -402,23 +402,27 @@ a_closed_vocabulary_hands_back_a_value_it_was_not_built_with_test_() ->
     Cases = maps:get(<<"cases">>, corpus(<<"vocabulary">>)),
     [?_assert(length(Cases) >= 6)
      | [{maps:get(<<"name">>, C), fun() ->
-            {Path, Call, Wrap} = vocabulary_call(C, Calls),
+            {Path, Call, Wrap, Name} = vocabulary_call(C, Calls),
             Stub = vpndetection_stub:start(#{Path => #{body => maps:get(<<"answer">>, C)}}),
             Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), api_key => <<"k">>, retries => 0}),
             {ok, Got} = Call(Client),
             Answer = case Wrap of none -> Got; Key -> #{Key => Got} end,
             maps:foreach(fun(Member, Want) ->
-                ?assertEqual({Member, Want}, {Member, member(Answer, binary:split(Member, <<".">>, [global]))})
+                Path1 = binary:split(Member, <<".">>, [global]),
+                ?assertEqual({Member, Want}, {Member, member(Answer, Path1, Name)})
             end, maps:get(<<"expect">>, C)),
             vpndetection:close(Client),
             vpndetection_stub:stop(Stub)
         end} || C <- Cases]].
 
-%% A lookup case names the address it asks; the others are calls of their own.
+%% A lookup case names the address it asks; the others are calls of their own. With each, how a
+%% path's step is spelled in the answer: a lookup's result has atom keys where the others keep the
+%% wire's names.
 vocabulary_call(#{<<"call">> := <<"lookup">>, <<"target">> := Ip}, _Calls) ->
-    {Ip, fun(Client) -> vpndetection:lookup(Client, Ip) end, none};
-vocabulary_call(#{<<"call">> := Name}, Calls) ->
-    maps:get(Name, Calls).
+    {Ip, fun(Client) -> vpndetection:lookup(Client, Ip) end, none, fun atom/1};
+vocabulary_call(#{<<"call">> := Call}, Calls) ->
+    {Path, Run, Wrap} = maps:get(Call, Calls),
+    {Path, Run, Wrap, fun(Step) -> Step end}.
 
 a_proxy_match_of_the_wrong_type_is_refused_test_() ->
     [{lists:flatten(io_lib:format("~s ~0p", [Detail, Match])), fun() ->
@@ -431,11 +435,10 @@ a_proxy_match_of_the_wrong_type_is_refused_test_() ->
         vpndetection_stub:stop(Stub)
      end} || Detail <- [<<"resproxy">>, <<"mobproxy">>], Match <- [null, 7]].
 
-member(Value, []) -> Value;
-member(List, [Step | Rest]) when is_list(List) -> member(lists:nth(binary_to_integer(Step) + 1, List), Rest);
-%% A lookup's result has atom keys where the other answers keep the wire's names.
-member(Map, [Step | Rest]) when is_map_key(Step, Map) -> member(maps:get(Step, Map), Rest);
-member(Map, [Step | Rest]) -> member(maps:get(atom(Step), Map), Rest).
+member(Value, [], _Name) -> Value;
+member(List, [Step | Rest], Name) when is_list(List) ->
+    member(lists:nth(binary_to_integer(Step) + 1, List), Rest, Name);
+member(Map, [Step | Rest], Name) -> member(maps:get(Name(Step), Map), Rest, Name).
 
 corpus(Key) ->
     maps:get(Key, testdata()).

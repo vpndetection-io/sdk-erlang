@@ -161,7 +161,7 @@ a_profile_the_application_started_is_not_started_again_for_it_test_() ->
         %% As in a node whose application started the profile before any client was built.
         ok = application:stop(inets),
         {ok, _} = application:ensure_all_started(inets),
-        _ = persistent_term:erase({vpndetection_http, own_profile}),
+        _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, their_profile]],
         {ok, _} = inets:start(httpc, [{profile, vpndetection_httpc}]),
         Client = vpndetection:new(#{api_key => ?KEY, base_url => "http://127.0.0.1:1", cache => false,
                                     retries => 0}),
@@ -186,7 +186,7 @@ a_client_kept_across_an_upgrade_and_a_restart_of_inets_looks_up_again_test_() ->
         spawn(fun() -> serve(Listener, Self) end),
         Client = vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
                                     base_url => "http://127.0.0.1:" ++ integer_to_list(Port)}),
-        _ = persistent_term:erase({vpndetection_http, own_profile}),
+        _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, their_profile]],
         %% A client built since the upgrade finds the profile running, and it is still the library's.
         _ = vpndetection:new(#{cache => false}),
         ok = application:stop(inets),
@@ -205,7 +205,7 @@ a_client_kept_across_an_upgrade_and_a_restart_of_inets_looks_up_again_test_() ->
 a_profile_the_application_took_over_is_not_started_again_without_its_proxy_test_() ->
     {timeout, 60, fun() ->
         with_proxy(fun(Proxy) ->
-            _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile]],
+            _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile, their_profile]],
             %% The library starts the profile.
             Client = proxied_client(),
             ok = application:stop(inets),
@@ -223,7 +223,7 @@ a_proxied_profile_with_no_record_is_not_started_again_test_() ->
         with_proxy(fun(Proxy) ->
             Client = proxied_client(),
             ok = httpc:set_options([{proxy, Proxy}], vpndetection_httpc),
-            _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile]],
+            _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile, their_profile]],
             Client
         end)
     end}.
@@ -273,6 +273,17 @@ with_proxy(Setup) ->
         gen_tcp:close(Origin),
         gen_tcp:close(Proxy)
     end.
+
+%% Building a client takes no lock, which callers would wait on for seconds.
+many_clients_built_at_once_do_not_wait_on_each_other_test_() ->
+    {timeout, 60, fun() ->
+        _ = vpndetection:new(#{cache => false}),
+        Test = self(),
+        Started = erlang:monotonic_time(millisecond),
+        [spawn(fun() -> _ = vpndetection:new(#{cache => false}), Test ! built end) || _ <- lists:seq(1, 1000)],
+        [receive built -> ok after 30000 -> error(not_built) end || _ <- lists:seq(1, 1000)],
+        ?assert(erlang:monotonic_time(millisecond) - Started < 3000)
+    end}.
 
 %% httpc's connection handler crashes on this `Retry-After' and answers the stack it crashed with,
 %% whose top frame holds the arguments of the call that failed: after another crash, the request.

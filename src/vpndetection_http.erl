@@ -71,12 +71,16 @@
 %% The name httpc registers that profile's manager under.
 -define(MANAGER, httpc_vpndetection_httpc).
 %% The run of inets, as its profile supervisor, in which this library last started the profile, or
-%% `false' where the application started it. Unset, or `true' as 4.6 recorded it, after a hot
+%% `false' where the profile proved to be the application's. Unset, or `true' as 4.6 recorded it, after a hot
 %% upgrade: both are taken as this library's own, unless a profile found running has a proxy.
 -define(OWN_PROFILE, {?MODULE, own_profile}).
 %% The run of inets in which a profile was last found running: another than the one above once the
 %% application has started the profile itself after a restart.
 -define(SEEN_PROFILE, {?MODULE, seen_profile}).
+%% Set where a profile nothing had recorded looked like the application's. A key of its own, so
+%% that writing it never overwrites the record of a caller that has just started the profile,
+%% which counts for more.
+-define(THEIR_PROFILE, {?MODULE, their_profile}).
 %% How many idle connections to one host are kept for the next request. Past it a
 %% request opens a connection of its own and closes it, so none ever waits.
 -define(IDLE_CONNECTIONS, 64).
@@ -124,7 +128,7 @@ restore_profile() ->
 %% A client kept across a hot upgrade sends its first request here, the record unset or `true': a
 %% profile with a proxy is the application's, since this library sets none.
 note(Record, Inets) when Record =:= unset; Record =:= true ->
-    case proxied() of
+    case persistent_term:get(?THEIR_PROFILE, false) orelse proxied() of
         true ->
             persistent_term:put(?OWN_PROFILE, false);
         false when is_pid(Inets) ->
@@ -152,17 +156,13 @@ proxied() ->
     lists:any(fun({_, Proxy}) -> Proxy =/= {undefined, []} end, Proxies).
 
 ours() ->
-    case persistent_term:get(?OWN_PROFILE, true) of
+    case persistent_term:get(?OWN_PROFILE, unset) of
         Started when is_pid(Started) -> persistent_term:get(?SEEN_PROFILE, Started) =:= Started;
+        unset -> not persistent_term:get(?THEIR_PROFILE, false);
         Recorded -> Recorded
     end.
 
-%% One caller at a time, so that one finding the profile running reads what the one that started
-%% it recorded.
 start_profile() ->
-    ok = global:trans({?OWN_PROFILE, self()}, fun start_and_record/0, [node()]).
-
-start_and_record() ->
     case inets:start(httpc, [{profile, ?PROFILE}]) of
         {ok, _} ->
             Inets = whereis(httpc_profile_sup),
@@ -174,7 +174,7 @@ start_and_record() ->
             {ok, Found} = httpc:get_options(all, ?PROFILE),
             _ = persistent_term:get(?OWN_PROFILE, unset) =:= unset
                 andalso (not lists:member({max_keep_alive_length, 0}, Found) orelse proxied())
-                andalso persistent_term:put(?OWN_PROFILE, false),
+                andalso persistent_term:put(?THEIR_PROFILE, true),
             seen(whereis(httpc_profile_sup))
     end,
     %% `all', since inets older than the cap refuses to be asked for it by name.

@@ -2,6 +2,22 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.7.0 - 2026-12-28
+
+### Features
+
+- Say how a residential or mobile proxy matched ([`22fd98b`](https://github.com/vpndetection-io/sdk-erlang/commit/22fd98b9646d91b0376f8ebd7358926e6b1dab0e))
+- Middleware: recognize five more crawlers ([`918265e`](https://github.com/vpndetection-io/sdk-erlang/commit/918265e10b404f353a6043cd971b5bacc2fe395a))
+
+### Fixes
+
+- Keep over-long batch lines from failing the addresses sent with them ([`3be985b`](https://github.com/vpndetection-io/sdk-erlang/commit/3be985b689bb9c613385cf7c01a3275c19154a39))
+- Send the API key, not a base URL's login, on every API request ([`e4d7a32`](https://github.com/vpndetection-io/sdk-erlang/commit/e4d7a3270062533b3f4795aace4b977ea1e459cf))
+- Refuse a download link that is no whole http(s) URL ([`2db9daa`](https://github.com/vpndetection-io/sdk-erlang/commit/2db9daad4688cdbfe118bdf71a06293f64aeeded))
+- Keep a base URL's host when its path holds an @ ([`da78612`](https://github.com/vpndetection-io/sdk-erlang/commit/da786129b1a0fb91d11d83d3a694b6f320cafbf8))
+- Refuse a base URL or link whose port is past 65535 ([`e491e66`](https://github.com/vpndetection-io/sdk-erlang/commit/e491e66cbd4a12e2fa560c650d05dc39a67f1241))
+- Recover after inets restarts, and keep your httpc profile's proxy ([`4ef6b18`](https://github.com/vpndetection-io/sdk-erlang/commit/4ef6b18da22c4da5b045f9f15814c9ba89ca0b3f))
+
 ## 4.6.1 - 2026-12-27
 
 ### Features

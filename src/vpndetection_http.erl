@@ -415,21 +415,32 @@ refusal(Body) ->
     end.
 
 %% @doc Fetch the `Location' of a redirect without following it. A redirect with none,
-%% or an empty one, holds no link: the server's fault, retried.
+%% or one that is no whole `http(s)' URL, holds no link: the server's fault, retried.
 -spec get_redirect(map(), binary(), [{binary(), binary()}], non_neg_integer()) ->
     {ok, binary()} | {error, vpndetection_error:error()}.
 get_redirect(Client, Path, Query, Retries) ->
     with_retry(Client, api_request(Client, Path, Query), Retries, fun
         (#{status := Status, headers := Headers}) when Status >= 300, Status < 400 ->
             case lists:keyfind(<<"location">>, 1, Headers) of
-                {_, Location} when Location =/= <<>> -> {ok, Location};
-                _ -> {error, unreadable(Status, <<"redirect carried no Location header">>)}
+                {_, Location} when Location =/= <<>> ->
+                    case whole_url(Location) of
+                        true -> {ok, Location};
+                        %% Without the value, which may be a signed path.
+                        false -> {error, unreadable(Status, <<"redirect's Location is no whole http(s) URL">>)}
+                    end;
+                _ ->
+                    {error, unreadable(Status, <<"redirect carried no Location header">>)}
             end;
         (#{status := Status}) when Status >= 200, Status < 300 ->
             {error, unreadable(Status, <<"expected a redirect to object storage">>)};
         (Result) ->
             {error, failure(Result)}
     end).
+
+%% `http://' or `https://' and a host, which a path or a name alone lacks.
+whole_url(Url) ->
+    Pattern = <<"^https?://([^/?#]*@)?[^/?#@:][^/?#@]*([/?#]|$)">>,
+    re:run(Url, Pattern, [caseless, {capture, none}]) =:= match.
 
 %% @doc Stream one absolute URL through `Sink', answering what it wrote.
 %%

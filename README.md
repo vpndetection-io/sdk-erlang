@@ -79,7 +79,14 @@ Add `#{id => chat_door, start => {chat_door, start_link, []}}` to your superviso
 
 The server only holds the client. Each lookup runs in the process of whoever is logging in, so a slow one keeps one person waiting. Send them through `gen_server:call/2` and they'd stand in line.
 
-Printing the client never shows your key, so it can't reach your log through a crash report.
+Printing the client never shows your key, so a crash report of your own process can't leak it. OTP writes one that can: if a damaged TLS record reaches `httpc`, its report of the crash holds the whole request, key included. The library can't stop that from outside your logger, and this drops it:
+
+```erlang
+logger:add_primary_filter(httpc_crash, {fun
+    (#{msg := {report, #{label := {gen_server, terminate}, process_label := {https, _, _}}}}, _) -> stop;
+    (_, _) -> ignore
+end, none}).
+```
 
 The two options are for somebody who is waiting. Without them, a lookup gets three tries of up to 30 seconds each. And `new/1` says nothing about a variable that isn't set, where `os:getenv/1` gives you `false`, so check for that yourself.
 

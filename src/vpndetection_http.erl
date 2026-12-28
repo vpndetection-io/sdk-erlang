@@ -70,8 +70,13 @@
 -define(PROFILE, vpndetection_httpc).
 %% The name httpc registers that profile's manager under.
 -define(MANAGER, httpc_vpndetection_httpc).
-%% Set once this library has started the profile, rather than found it running.
+%% The run of inets, as its profile supervisor, in which this library last started the profile, or
+%% `false' where the application started it. Unset, or `true' as 4.6 recorded it, after a hot
+%% upgrade: both are taken as this library's own, unless a profile found running has a proxy.
 -define(OWN_PROFILE, {?MODULE, own_profile}).
+%% The run of inets in which a profile was last found running: another than the one above once the
+%% application has started the profile itself after a restart.
+-define(SEEN_PROFILE, {?MODULE, seen_profile}).
 %% How many idle connections to one host are kept for the next request. Past it a
 %% request opens a connection of its own and closes it, so none ever waits.
 -define(IDLE_CONNECTIONS, 64).
@@ -102,19 +107,60 @@ ensure_ready() ->
 
 %% inets stopped and started again comes back without the profile, and a client that outlives the
 %% restart never calls `new/1', which started it. While inets is stopped this starts nothing. Nor
-%% where the application started the profile itself: a new one would lack its proxy, so the
-%% request would leave without it.
+%% where the application started the profile itself, before this library or in its place after a
+%% restart: a new one would lack its proxy, so the request would leave without it.
 restore_profile() ->
-    case whereis(?MANAGER) =:= undefined andalso persistent_term:get(?OWN_PROFILE, false)
-         andalso whereis(httpc_profile_sup) =/= undefined of
-        true -> start_profile();
+    Inets = whereis(httpc_profile_sup),
+    case whereis(?MANAGER) of
+        undefined ->
+            case Inets =/= undefined andalso ours() of
+                true -> start_profile();
+                false -> ok
+            end;
+        _ ->
+            note(persistent_term:get(?OWN_PROFILE, unset), Inets)
+    end.
+
+%% A client kept across a hot upgrade from a release that made no record sends its first request
+%% here: a profile with a proxy is the application's, since this library sets none.
+note(unset, _Inets) ->
+    {ok, Proxies} = httpc:get_options([proxy, https_proxy], ?PROFILE),
+    case lists:any(fun({_, Proxy}) -> Proxy =/= {undefined, []} end, Proxies) of
+        true -> persistent_term:put(?OWN_PROFILE, false);
         false -> ok
+    end;
+%% Noted by each request, so a profile the application started is still known as its own after
+%% the next restart. Read first, so that a request writes only when this changes.
+note(Started, Inets) when is_pid(Started) ->
+    case persistent_term:get(?SEEN_PROFILE, undefined) =:= Inets of
+        true -> ok;
+        false -> seen(Inets)
+    end;
+note(_Recorded, _Inets) ->
+    ok.
+
+%% Nothing is noted while inets is going down, when it has no profile supervisor.
+seen(undefined) -> ok;
+seen(Inets) -> persistent_term:put(?SEEN_PROFILE, Inets).
+
+ours() ->
+    case persistent_term:get(?OWN_PROFILE, true) of
+        Started when is_pid(Started) -> persistent_term:get(?SEEN_PROFILE, Started) =:= Started;
+        Recorded -> Recorded
     end.
 
 start_profile() ->
     case inets:start(httpc, [{profile, ?PROFILE}]) of
-        {ok, _} -> persistent_term:put(?OWN_PROFILE, true);
-        {error, {already_started, _}} -> ok
+        {ok, _} ->
+            Inets = whereis(httpc_profile_sup),
+            _ = is_pid(Inets) andalso persistent_term:put(?OWN_PROFILE, Inets),
+            seen(Inets);
+        {error, {already_started, _}} ->
+            %% Written only where nothing is recorded: writing back a record just read could undo
+            %% the one a caller that started the profile meanwhile has made.
+            _ = persistent_term:get(?OWN_PROFILE, unset) =:= unset
+                andalso persistent_term:put(?OWN_PROFILE, false),
+            seen(whereis(httpc_profile_sup))
     end,
     %% `all', since inets older than the cap refuses to be asked for it by name.
     {ok, Held} = httpc:get_options(all, ?PROFILE),

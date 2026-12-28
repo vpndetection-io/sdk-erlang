@@ -176,6 +176,91 @@ a_profile_the_application_started_is_not_started_again_for_it_test_() ->
         end
     end}.
 
+%% A client built by 4.5.0 or older and kept across a hot upgrade has no record of who started the
+%% profile.
+a_client_kept_across_an_upgrade_and_a_restart_of_inets_looks_up_again_test_() ->
+    {timeout, 60, fun() ->
+        {ok, Listener} = gen_tcp:listen(0, [binary, {active, false}]),
+        {ok, Port} = inet:port(Listener),
+        Self = self(),
+        spawn(fun() -> serve(Listener, Self) end),
+        Client = vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
+                                    base_url => "http://127.0.0.1:" ++ integer_to_list(Port)}),
+        _ = persistent_term:erase({vpndetection_http, own_profile}),
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        try
+            ?assertMatch({ok, #{ip := <<"45.83.91.1">>}}, vpndetection:lookup(Client, <<"45.83.91.1">>))
+        after
+            ok = vpndetection_http:ensure_ready(),
+            gen_tcp:close(Listener)
+        end
+    end}.
+
+%% An application may also start the profile after a restart of inets, in place of the one this
+%% library started. That one is its own, so the next restart is no reason to start another, which
+%% would send the request without the application's proxy.
+a_profile_the_application_took_over_is_not_started_again_without_its_proxy_test_() ->
+    {timeout, 60, fun() ->
+        with_proxy(fun(Proxy) ->
+            _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile]],
+            %% The library starts the profile.
+            Client = proxied_client(),
+            ok = application:stop(inets),
+            {ok, _} = application:ensure_all_started(inets),
+            {ok, _} = inets:start(httpc, [{profile, vpndetection_httpc}]),
+            ok = httpc:set_options([{proxy, Proxy}], vpndetection_httpc),
+            Client
+        end)
+    end}.
+
+%% A client built by a release that recorded nothing for a profile the application had started,
+%% kept across a hot upgrade: the profile's proxy says whose it is.
+a_proxied_profile_with_no_record_is_not_started_again_test_() ->
+    {timeout, 60, fun() ->
+        with_proxy(fun(Proxy) ->
+            Client = proxied_client(),
+            ok = httpc:set_options([{proxy, Proxy}], vpndetection_httpc),
+            _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile]],
+            Client
+        end)
+    end}.
+
+%% A client of an origin that must only be reached by the proxy.
+proxied_client() ->
+    Origin = get(origin_port),
+    vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
+                       base_url => "http://127.0.0.1:" ++ integer_to_list(Origin)}).
+
+%% `Setup' answers a client whose profile holds the proxy it is handed: it looks up through the
+%% proxy, and after a restart of inets sends nothing rather than go without it.
+with_proxy(Setup) ->
+    {ok, Origin} = gen_tcp:listen(0, [binary, {active, false}]),
+    {ok, OriginPort} = inet:port(Origin),
+    {ok, Proxy} = gen_tcp:listen(0, [binary, {active, false}]),
+    {ok, ProxyPort} = inet:port(Proxy),
+    Self = self(),
+    spawn(fun() -> serve(Proxy, Self) end),
+    put(origin_port, OriginPort),
+    ok = application:stop(inets),
+    {ok, _} = application:ensure_all_started(inets),
+    try
+        Client = Setup({{"127.0.0.1", ProxyPort}, []}),
+        ?assertMatch({ok, _}, vpndetection:lookup(Client, <<"45.83.91.1">>)),
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        ?assertEqual({error, #{kind => network, retryable => true, message => <<"{httpc_failed,noproc}">>}},
+                     vpndetection:lookup(Client, <<"45.83.91.1">>)),
+        ?assertEqual(undefined, whereis(httpc_vpndetection_httpc)),
+        %% Nothing reached the origin but by the proxy.
+        ?assertEqual({error, timeout}, gen_tcp:accept(Origin, 200))
+    after
+        _ = inets:stop(httpc, vpndetection_httpc),
+        ok = vpndetection_http:ensure_ready(),
+        gen_tcp:close(Origin),
+        gen_tcp:close(Proxy)
+    end.
+
 %% httpc's connection handler crashes on this `Retry-After' and answers the stack it crashed with,
 %% whose top frame holds the arguments of the call that failed: after another crash, the request.
 a_crash_in_httpc_is_named_without_its_stack_test_() ->

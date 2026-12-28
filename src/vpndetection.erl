@@ -1362,14 +1362,11 @@ base_url(Options) ->
         %% The stack of a failed conversion holds the URL, and so any login.
         error:_ -> erlang:error({badarg, {base_url, not_text}})
     end,
-    case vpndetection_http:split_login(Url) of
-        {Bare, undefined, _} ->
-            {Bare, undefined};
-        {Bare, Login, Sendable} ->
-            case Sendable orelse maps:is_key(http, Options) of
-                true -> {Bare, vpndetection_key:wrap(Login)};
-                false -> erlang:error({badarg, {base_url, unsendable_login}})
-            end
+    {Bare, Login, Sendable} = vpndetection_http:split_login(Url),
+    case Sendable orelse maps:is_key(http, Options) of
+        false -> erlang:error({badarg, {base_url, unsendable_login}});
+        true when Login =:= undefined -> {Bare, undefined};
+        true -> {Bare, vpndetection_key:wrap(Login)}
     end.
 
 %% Refused here without the value: the `function_clause' or `badarg' of converting one that

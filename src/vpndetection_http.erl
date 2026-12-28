@@ -344,13 +344,30 @@ sendable(Url, Login) ->
         _:_ -> false
     end.
 
-%% Whatever stands before the last `@' is taken for the login, where the text up to the first
-%% `/', `?' or `#' holds a `:' or an `@'. Without one it is a host, and the `@' is in the path.
+%% An `@' before the first `/', `?' or `#' ends the login there, whatever the path holds. With none
+%% there, whatever stands before the last `@' is taken for the login, unless the text up to that
+%% mark is a host, with or without a port: then the `@' is in the path, and taking it for a login's
+%% end would name another host. After a port it may still be a password that starts with digits, so
+%% the default transport, which cannot send such a URL anyway, refuses it.
 unsendable(Url) ->
-    Pattern = <<"^((?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?))(?=[^/?#]*[:@])(.*)@([^@]*)$">>,
+    Start = "^((?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?))",
+    Host = "(?:\\[[^\\]@/?#]*\\]|[^\\[\\]:@/?#]+)",
+    Logins = [Start ++ "([^/?#]*)@(.*)$",
+              Start ++ "(?!" ++ Host ++ "(?::[0-9]+)?(?:[/?#]|$))(.*)@([^@]*)$"],
+    case first_match(Url, Logins) of
+        [Prefix, Login, Rest] ->
+            {<<Prefix/binary, Rest/binary>>, Login, false};
+        nomatch ->
+            Ported = Start ++ Host ++ ":[0-9]+[/?#].*@",
+            {Url, undefined, re:run(Url, Ported, [dotall, {capture, none}]) =:= nomatch}
+    end.
+
+first_match(_Url, []) ->
+    nomatch;
+first_match(Url, [Pattern | Rest]) ->
     case re:run(Url, Pattern, [dotall, {capture, all_but_first, binary}]) of
-        {match, [Prefix, Login, Rest]} -> {<<Prefix/binary, Rest/binary>>, Login, false};
-        nomatch -> {Url, undefined, true}
+        {match, Parts} -> Parts;
+        nomatch -> first_match(Url, Rest)
     end.
 
 %% @doc The base URL requests go to, its login put back.

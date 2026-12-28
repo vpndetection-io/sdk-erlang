@@ -2,6 +2,13 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.7.1 - 2026-12-28
+
+### Fixes
+
+- Stop clients built at once from waiting on each other ([`bcd6be6`](https://github.com/vpndetection-io/sdk-erlang/commit/bcd6be61c221a779936990ea0fc498b676e85e4c))
+- Keep a client working after inets restarts when several were built at once ([`cc61bdd`](https://github.com/vpndetection-io/sdk-erlang/commit/cc61bddb3294fa8e917afbaeef5af895e782dd87))
+
 ## 4.7.0 - 2026-12-28
 
 ### Features

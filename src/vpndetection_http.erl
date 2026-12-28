@@ -126,9 +126,14 @@ restore_profile() ->
     end.
 
 %% A client kept across a hot upgrade sends its first request here, the record unset or `true': a
-%% profile with a proxy is the application's, since this library sets none.
+%% profile with a proxy is the application's, since this library sets none. A profile marked as the
+%% application's is left as it is: `ours/0' reads that mark, and a caller that has started the
+%% profile since may have written the record that a `false' here would replace.
 note(Record, Inets) when Record =:= unset; Record =:= true ->
-    case persistent_term:get(?THEIR_PROFILE, false) orelse proxied() of
+    Marked = Record =:= unset andalso persistent_term:get(?THEIR_PROFILE, false),
+    case Marked orelse proxied() of
+        true when Marked ->
+            ok;
         true ->
             persistent_term:put(?OWN_PROFILE, false);
         false when is_pid(Inets) ->

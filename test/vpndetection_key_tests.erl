@@ -216,6 +216,31 @@ a_profile_the_application_took_over_is_not_started_again_without_its_proxy_test_
         end)
     end}.
 
+%% Two callers at once: one finds the profile the other has only just started, and marks it as the
+%% application's. Its next lookup must not settle that, or it replaces the other's record, and no
+%% kept client works after a restart of inets.
+a_lookup_on_a_profile_marked_mid_start_leaves_the_record_to_its_starter_test_() ->
+    {timeout, 60, fun() ->
+        {ok, Listener} = gen_tcp:listen(0, [binary, {active, false}]),
+        {ok, Port} = inet:port(Listener),
+        Self = self(),
+        spawn(fun() -> serve(Listener, Self) end),
+        Client = vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
+                                    base_url => "http://127.0.0.1:" ++ integer_to_list(Port)}),
+        Own = {vpndetection_http, own_profile},
+        Their = {vpndetection_http, their_profile},
+        _ = persistent_term:erase(Own),
+        ok = persistent_term:put(Their, true),
+        try
+            ?assertMatch({ok, #{ip := <<"45.83.91.1">>}}, vpndetection:lookup(Client, <<"45.83.91.1">>)),
+            ?assertEqual(unset, persistent_term:get(Own, unset))
+        after
+            _ = persistent_term:erase(Their),
+            ok = persistent_term:put(Own, whereis(httpc_profile_sup)),
+            gen_tcp:close(Listener)
+        end
+    end}.
+
 %% A client built by a release that recorded nothing for a profile the application had started,
 %% kept across a hot upgrade: the profile's proxy says whose it is.
 a_proxied_profile_with_no_record_is_not_started_again_test_() ->

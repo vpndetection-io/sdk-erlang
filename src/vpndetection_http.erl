@@ -121,13 +121,17 @@ restore_profile() ->
             note(persistent_term:get(?OWN_PROFILE, unset), Inets)
     end.
 
-%% A client kept across a hot upgrade from a release that made no record sends its first request
-%% here: a profile with a proxy is the application's, since this library sets none.
-note(unset, _Inets) ->
-    {ok, Proxies} = httpc:get_options([proxy, https_proxy], ?PROFILE),
-    case lists:any(fun({_, Proxy}) -> Proxy =/= {undefined, []} end, Proxies) of
-        true -> persistent_term:put(?OWN_PROFILE, false);
-        false -> ok
+%% A client kept across a hot upgrade sends its first request here, the record unset or `true': a
+%% profile with a proxy is the application's, since this library sets none.
+note(Record, Inets) when Record =:= unset; Record =:= true ->
+    case proxied() of
+        true ->
+            persistent_term:put(?OWN_PROFILE, false);
+        false when is_pid(Inets) ->
+            persistent_term:put(?OWN_PROFILE, Inets),
+            seen(Inets);
+        false ->
+            ok
     end;
 %% Noted by each request, so a profile the application started is still known as its own after
 %% the next restart. Read first, so that a request writes only when this changes.
@@ -143,22 +147,33 @@ note(_Recorded, _Inets) ->
 seen(undefined) -> ok;
 seen(Inets) -> persistent_term:put(?SEEN_PROFILE, Inets).
 
+proxied() ->
+    {ok, Proxies} = httpc:get_options([proxy, https_proxy], ?PROFILE),
+    lists:any(fun({_, Proxy}) -> Proxy =/= {undefined, []} end, Proxies).
+
 ours() ->
     case persistent_term:get(?OWN_PROFILE, true) of
         Started when is_pid(Started) -> persistent_term:get(?SEEN_PROFILE, Started) =:= Started;
         Recorded -> Recorded
     end.
 
+%% One caller at a time, so that one finding the profile running reads what the one that started
+%% it recorded.
 start_profile() ->
+    ok = global:trans({?OWN_PROFILE, self()}, fun start_and_record/0, [node()]).
+
+start_and_record() ->
     case inets:start(httpc, [{profile, ?PROFILE}]) of
         {ok, _} ->
             Inets = whereis(httpc_profile_sup),
             _ = is_pid(Inets) andalso persistent_term:put(?OWN_PROFILE, Inets),
             seen(Inets);
         {error, {already_started, _}} ->
-            %% Written only where nothing is recorded: writing back a record just read could undo
-            %% the one a caller that started the profile meanwhile has made.
+            %% With nothing recorded, it is the application's where it has a proxy or still queues
+            %% requests as httpc does. One an earlier release started has neither, and stays unset.
+            {ok, Found} = httpc:get_options(all, ?PROFILE),
             _ = persistent_term:get(?OWN_PROFILE, unset) =:= unset
+                andalso (not lists:member({max_keep_alive_length, 0}, Found) orelse proxied())
                 andalso persistent_term:put(?OWN_PROFILE, false),
             seen(whereis(httpc_profile_sup))
     end,
@@ -440,11 +455,11 @@ without_login(Url) ->
 %% and leaving the call to wait out its timeout. A URL that does not parse is httpc's to refuse.
 -spec port_fits(binary()) -> boolean().
 port_fits(Url) ->
-    try uri_string:parse(Url) of
-        #{port := Port} when is_integer(Port) -> Port =< 65535;
-        _ -> true
-    catch
-        _:_ -> true
+    %% Read by hand, since `uri_string' reads no URL with a port of six digits or more.
+    Pattern = <<"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^/?#@]*@)?(?:\\[[^\\]]*\\]|[^\\[\\]:/?#@]*):([0-9]+)(?:[/?#]|$)">>,
+    case re:run(Url, Pattern, [{capture, all_but_first, binary}]) of
+        {match, [Port]} -> binary_to_integer(Port) =< 65535;
+        nomatch -> true
     end.
 
 %% @doc `oauth_request/3' POSTing a JSON body, `/oauth/register''s. With no

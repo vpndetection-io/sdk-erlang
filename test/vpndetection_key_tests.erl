@@ -187,6 +187,8 @@ a_client_kept_across_an_upgrade_and_a_restart_of_inets_looks_up_again_test_() ->
         Client = vpndetection:new(#{api_key => ?KEY, cache => false, retries => 0,
                                     base_url => "http://127.0.0.1:" ++ integer_to_list(Port)}),
         _ = persistent_term:erase({vpndetection_http, own_profile}),
+        %% A client built since the upgrade finds the profile running, and it is still the library's.
+        _ = vpndetection:new(#{cache => false}),
         ok = application:stop(inets),
         {ok, _} = application:ensure_all_started(inets),
         try
@@ -222,6 +224,17 @@ a_proxied_profile_with_no_record_is_not_started_again_test_() ->
             Client = proxied_client(),
             ok = httpc:set_options([{proxy, Proxy}], vpndetection_httpc),
             _ = [persistent_term:erase({vpndetection_http, Key}) || Key <- [own_profile, seen_profile]],
+            Client
+        end)
+    end}.
+
+%% 4.6 recorded `true' for a profile it had started, which the application may have given a proxy.
+a_proxied_profile_recorded_by_4_6_is_not_started_again_test_() ->
+    {timeout, 60, fun() ->
+        with_proxy(fun(Proxy) ->
+            Client = proxied_client(),
+            ok = httpc:set_options([{proxy, Proxy}], vpndetection_httpc),
+            persistent_term:put({vpndetection_http, own_profile}, true),
             Client
         end)
     end}.

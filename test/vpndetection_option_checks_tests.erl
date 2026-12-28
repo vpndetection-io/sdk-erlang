@@ -114,7 +114,7 @@ a_base_url_with_a_port_past_65535_is_refused_without_printing_it_test_() ->
         Printed = unicode:characters_to_binary(io_lib:format("~0p", [{Raised, Got}])),
         ?assertEqual(nomatch, binary:match(Printed, <<"s3cret">>))
      end} || Base <- ["http://s3cret.example.com:65536", "https://user:s3cret@s3cret.example.com:70000/x",
-                      "http://[::1]:70000/s3cret"]].
+                      "http://[::1]:70000/s3cret", "http://s3cret.example.com:100000"]].
 
 the_last_port_there_is_still_builds_test() ->
     Client = vpndetection:new(#{base_url => "http://127.0.0.1:65535", cache => false}),

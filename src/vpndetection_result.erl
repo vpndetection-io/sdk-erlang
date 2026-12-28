@@ -88,14 +88,19 @@
     %% What the API made of the user agent the lookup sent, on a plan that
     %% answers it. Absent when no agent was sent, and on a bogon.
     user_agent => user_agent(),
-    %% On every answer to a key: `false', since a key past its organization's quota
-    %% is refused with a 429 rather than answered. A true one, if one ever comes,
-    %% is never returned as `{ok, Result}': it is the `result' of the
-    %% `quota_exceeded' error.
+    %% Deprecated, and no longer sent: a key past its organization's quota is refused
+    %% with a 429 rather than answered. A true one, if one ever comes, is never
+    %% returned as `{ok, Result}': it is the `result' of the `quota_exceeded' error.
     cap_reached => boolean()
 }.
 
 -type detail() :: #{
+    %% How the address matched, on `resproxy' and `mobproxy': `<<"address">>' (this address
+    %% itself) or `<<"block">>' (for IPv6 alone, another address in the same home's or phone's
+    %% /64, in the last 7 days, whose days and counts the rest of the detail then describes). A
+    %% value this client was not built with comes through as served. `dcproxy' never carries
+    %% it, so there it reads as absent.
+    match => binary(),
     provider => binary(),
     confidence => binary(),
     first_seen => binary(),
@@ -352,6 +357,7 @@ key(<<"ispproxy">>) -> ispproxy;
 key(<<"pubproxy">>) -> pubproxy;
 key(<<"provider">>) -> provider;
 key(<<"provider_name">>) -> provider_name;
+key(<<"match">>) -> match;
 key(<<"confidence">>) -> confidence;
 key(<<"first_seen">>) -> first_seen;
 key(<<"last_seen">>) -> last_seen;

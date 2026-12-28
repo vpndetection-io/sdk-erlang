@@ -101,6 +101,8 @@ A rule on servers or proxies deserves a test of its own, run with the key you us
 
 One pattern can reach inside an object: `{ok, #{vpn := #{provider_name := Name}}}`. An empty `Name` there is a VPN that we can't put a name to. All text comes as binaries. Fields that are newer than your copy of the library have binary keys, `<<"like_this">>`, and so does everything the account and database calls return.
 
+`resproxy` and `mobproxy` also say in `match` how the address got there. `<<"address">>` means this very address was in the proxy network. `<<"block">>`, for IPv6 alone, means another address of the same home or phone was, in the last 7 days, and the days and counts beside it are that block's.
+
 ## The same door in Elixir
 
 Add `{:vpndetection, "~> 4.6"}` to `deps` in `mix.exs`, and the module is `:vpndetection`. Mix puts it in your releases by itself.

@@ -8,7 +8,8 @@
 -include_lib("eunit/include/eunit.hrl").
 
 %% The members a lookup case's `expect' and `bogonResponse' compare whole.
--define(LOOKUP_MEMBERS, [<<"vpn">>, <<"hosting">>, <<"dcproxy">>, <<"ispproxy">>, <<"pubproxy">>, <<"bot">>, <<"location">>, <<"asn">>,
+-define(LOOKUP_MEMBERS, [<<"vpn">>, <<"hosting">>, <<"resproxy">>, <<"dcproxy">>, <<"mobproxy">>, <<"ispproxy">>,
+                         <<"pubproxy">>, <<"bot">>, <<"location">>, <<"asn">>,
                          <<"carrier">>, <<"satellite">>, <<"ssh">>, <<"smtp">>, <<"web">>,
                          <<"dns_resolver">>, <<"bittorrent">>, <<"company">>, <<"hostname">>, <<"abuse">>]).
 -define(BOGON_MEMBERS, [<<"location">>, <<"asn">>, <<"web">>, <<"hostname">>, <<"company">>, <<"abuse">>]).
@@ -401,7 +402,7 @@ a_closed_vocabulary_hands_back_a_value_it_was_not_built_with_test_() ->
     Cases = maps:get(<<"cases">>, corpus(<<"vocabulary">>)),
     [?_assert(length(Cases) >= 6)
      | [{maps:get(<<"name">>, C), fun() ->
-            {Path, Call, Wrap} = maps:get(maps:get(<<"call">>, C), Calls),
+            {Path, Call, Wrap} = vocabulary_call(C, Calls),
             Stub = vpndetection_stub:start(#{Path => #{body => maps:get(<<"answer">>, C)}}),
             Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), api_key => <<"k">>, retries => 0}),
             {ok, Got} = Call(Client),
@@ -413,9 +414,28 @@ a_closed_vocabulary_hands_back_a_value_it_was_not_built_with_test_() ->
             vpndetection_stub:stop(Stub)
         end} || C <- Cases]].
 
+%% A lookup case names the address it asks; the others are calls of their own.
+vocabulary_call(#{<<"call">> := <<"lookup">>, <<"target">> := Ip}, _Calls) ->
+    {Ip, fun(Client) -> vpndetection:lookup(Client, Ip) end, none};
+vocabulary_call(#{<<"call">> := Name}, Calls) ->
+    maps:get(Name, Calls).
+
+a_proxy_match_of_the_wrong_type_is_refused_test_() ->
+    [{lists:flatten(io_lib:format("~s ~0p", [Detail, Match])), fun() ->
+        Ip = <<"8.8.4.4">>,
+        Answer = (vpndetection_stub:answer(Ip))#{Detail => #{<<"match">> => Match}},
+        Stub = vpndetection_stub:start(#{Ip => #{body => Answer}}),
+        Client = vpndetection:new(#{http => vpndetection_stub:http(Stub), retries => 0}),
+        ?assertMatch({error, #{kind := server_error, status := 200}}, vpndetection:lookup(Client, Ip)),
+        vpndetection:close(Client),
+        vpndetection_stub:stop(Stub)
+     end} || Detail <- [<<"resproxy">>, <<"mobproxy">>], Match <- [null, 7]].
+
 member(Value, []) -> Value;
 member(List, [Step | Rest]) when is_list(List) -> member(lists:nth(binary_to_integer(Step) + 1, List), Rest);
-member(Map, [Step | Rest]) -> member(maps:get(Step, Map), Rest).
+%% A lookup's result has atom keys where the other answers keep the wire's names.
+member(Map, [Step | Rest]) when is_map_key(Step, Map) -> member(maps:get(Step, Map), Rest);
+member(Map, [Step | Rest]) -> member(maps:get(atom(Step), Map), Rest).
 
 corpus(Key) ->
     maps:get(Key, testdata()).

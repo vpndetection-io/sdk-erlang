@@ -131,7 +131,8 @@ new() ->
 %% a client kept while a newer version of the library is loaded still sends it.
 %%
 %% A login in `base_url' (`https://user:password@host') is sent as httpc sends one, as
-%% Basic auth in place of the API key (none at all for a password holding a `:'), and is
+%% Basic auth (none at all for a password holding a `:'), by a client with no API key:
+%% with one, every API request carries the key and no login. It is
 %% left out of a printed client and of {@link oauth_authorization_url/5}'s link. One the
 %% default transport cannot send (holding a space, say) raises
 %% `{badarg, {base_url, unsendable_login}}' here, without showing it, and a `base_url'

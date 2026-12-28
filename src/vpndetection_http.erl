@@ -637,8 +637,21 @@ failure(#{status := Status, headers := Headers} = Result) ->
     vpndetection_error:from_response(Status, Headers, maps:get(body, Result, <<>>)).
 
 api_request(#{timeout_ms := TimeoutMs} = Client, Path, Query) ->
-    Url = <<(base_url(Client))/binary, Path/binary, (query_string(Query))/binary>>,
+    Url = <<(api_base(Client))/binary, Path/binary, (query_string(Query))/binary>>,
     #{method => get, url => Url, headers => headers(Client), timeout_ms => TimeoutMs}.
+
+%% With a key, a base URL's login is left off: httpc would send it as Basic in the key's place.
+%% Only off a URL that parses, so the key never goes to a host guessed from one that does not.
+api_base(#{api_key := undefined} = Client) ->
+    base_url(Client);
+api_base(Client) ->
+    Url = base_url(Client),
+    try uri_string:parse(Url) of
+        #{userinfo := _} -> without_login(Url);
+        _ -> Url
+    catch
+        _:_ -> Url
+    end.
 
 transfer_request(#{timeout_ms := TimeoutMs, user_agent := Agent}, Url) ->
     #{method => get, url => Url, timeout_ms => TimeoutMs,

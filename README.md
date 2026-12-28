@@ -185,7 +185,7 @@ The real one is `<<"verified">>`. [Verify a crawler](https://docs.vpndetection.i
 | `cache` | `#{max => 10000, ttl_ms => 3600000}` | how many answers to remember and for how long; `false` starts no process at all |
 | `retries` | `2` | tries again after a rate limit, a server error or a network failure |
 | `timeout_ms` | `30000` | ends one try |
-| `concurrency` | `8` | how many chunks of a list, 1,000 addresses each, are under way at once |
+| `concurrency` | `8` | how many chunks of a list, up to 1,000 addresses and 3 MB each, are under way at once |
 
 `lookup/3`, `my_ip/2` and `my_entitlement/2` take `retries` and `timeout_ms` too, for one call. A hundred processes that ask about one address together cost one lookup. Private addresses are answered on the spot, for nothing, with `is_bogon` true and every other flag false, and `vpndetection:is_bogon(<<"10.0.0.7">>)` is that check alone. `vpndetection:close(Client)` ends the process, for a client you're done with.
 

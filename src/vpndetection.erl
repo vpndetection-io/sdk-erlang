@@ -46,6 +46,8 @@
 %% The most addresses POST /batch takes in one call; a larger batch is sent in
 %% chunks of this size.
 -define(BATCH_MAX, 1000).
+%% The longest body POST /batch reads: a longer one is refused whole, with a 413.
+-define(BATCH_MAX_BYTES, 3145728).
 %% What a lookup answer must be, whatever the plan: `ip' always, and every other
 %% member typed wherever it is present, `is_vpn' among them.
 -define(LOOKUP, {whole, lookup_shape()}).
@@ -327,7 +329,8 @@ lookup_batch(Client, Ips) ->
 %% @doc Classify many addresses in as few requests as possible.
 %%
 %% Bogons are answered locally and cached answers are reused; everything else
-%% goes to the batch endpoint in chunks of up to 1000 addresses, with at most
+%% goes to the batch endpoint in chunks of up to 1000 addresses and 3 MB of
+%% body, so over-long lines never fail the addresses sent with them, with at most
 %% `concurrency' chunks in flight. Keyed by address rather than positional, so
 %% duplicates in the input collapse to a single entry and the caller never has
 %% to line two lists up. An address that fails carries its `{error, Error}' as
@@ -897,7 +900,7 @@ rounds(#{cache := Cache} = Client, Ips, Agents, Options, Concurrency, Acc) ->
 %% The addresses sent as chunks, each chunk handed to `Land' as it completes.
 send(Client, Ips, Agents, Options, Concurrency, Land) ->
     ByChunk = dispatch(fun(Chunk) -> lookup_chunk(Client, Chunk, Agents, Options) end, Land,
-                       chunk(Ips, ?BATCH_MAX), Concurrency, #{}, #{}, #{}),
+                       chunks(Ips, Agents), Concurrency, #{}, #{}, #{}),
     maps:fold(fun(_Chunk, Answers, Acc) -> maps:merge(Acc, Answers) end, #{}, ByChunk).
 
 %% Bounded fan-out. At most `Limit' workers are alive at any moment, so the
@@ -939,13 +942,28 @@ local(Client, Ip, Agent) ->
         false -> cached(Client, key(Ip, Agent))
     end.
 
-chunk([], _Size) ->
-    [];
-chunk(List, Size) when length(List) =< Size ->
-    [List];
-chunk(List, Size) ->
-    {Head, Tail} = lists:split(Size, List),
-    [Head | chunk(Tail, Size)].
+%% The requests a batch is sent in: at most ?BATCH_MAX addresses each, and a body the API reads,
+%% so over-long lines never take the rest down with them. One too long on its own is sent alone,
+%% and the API's 413 is its error. Measured entry by entry, never by encoding a whole chunk.
+chunks(Ips, Agents) ->
+    Empty = byte_size(<<"{\"ips\":[],\"user_agents\":{}}">>),
+    {Last, _Count, _Bytes, Full} = lists:foldl(fun(Ip, {Chunk, Count, Bytes, Done}) ->
+        Entry = entry_bytes(Ip, maps:get(Ip, Agents, undefined)),
+        case Count =:= ?BATCH_MAX orelse (Count > 0 andalso Bytes + Entry > ?BATCH_MAX_BYTES) of
+            true -> {[Ip], 1, Empty + Entry, [lists:reverse(Chunk) | Done]};
+            false -> {[Ip | Chunk], Count + 1, Bytes + Entry, Done}
+        end
+    end, {[], 0, Empty, []}, Ips),
+    lists:reverse([lists:reverse(Last) || Last =/= []] ++ Full).
+
+%% An entry's share of a body: its text and a comma in `ips', and with an agent the text again
+%% beside the agent in `user_agents'.
+entry_bytes(Ip, undefined) -> json_bytes(Ip) + 1;
+entry_bytes(Ip, Agent) -> 2 * json_bytes(Ip) + json_bytes(utf8(Agent)) + 3.
+
+%% A string longer than any body is not encoded to be measured.
+json_bytes(Text) when byte_size(Text) > ?BATCH_MAX_BYTES -> byte_size(Text);
+json_bytes(Text) -> iolist_size(json:encode(Text)).
 
 %% One POST /batch, mapped back onto the addresses it was asked about. A
 %% chunk-level failure - the call refused, the transport failing, the retries

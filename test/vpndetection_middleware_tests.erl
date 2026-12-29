@@ -44,6 +44,56 @@ corpus_refuses_a_condition_that_constrains_nothing_test_() ->
           vpndetection_middleware:new(#{block_condition => Condition}))}
      || #{<<"name">> := Name, <<"condition">> := Condition} <- corpus(<<"invalidConditions">>)].
 
+%% A proxy may write a visitor's address with its port: the core reads it without, whatever
+%% selector answered it.
+corpus_an_address_a_proxy_wrote_with_its_port_is_read_without_it_test_() ->
+    #{<<"cases">> := Cases, <<"condition">> := Condition, <<"expect">> := Expect} = corpus(<<"forwardedPort">>),
+    [{binary_to_list(Name), fun() ->
+        Stub = vpndetection_stub:start(
+            #{Asked => #{status => 200, body => (vpndetection_stub:answer(Asked))#{<<"is_vpn">> => true}}}),
+        Selectors = [{vpndetection_selectors:header(<<"x-real-ip">>), view(undefined, #{<<"x-real-ip">> => Sent})},
+                     {vpndetection_selectors:framework_ip(), view(Sent, #{})},
+                     {fun(_) -> Sent end, view(undefined, #{})}],
+        [begin
+             {ok, Core} = core(Stub, #{ip_selector => Selector, block_condition => Condition}),
+             {ok, Found} = vpndetection_middleware:evaluate(Core, View),
+             ?assertEqual({maps:get(<<"blocked">>, Expect), Asked},
+                          {maps:get(blocked, Found), maps:get(ip, Found)}),
+             vpndetection_middleware:close(Core)
+         end || {Selector, View} <- Selectors],
+        ?assertEqual(length(Selectors) * maps:get(<<"requests">>, Expect), vpndetection_stub:calls(Stub)),
+        vpndetection_stub:stop(Stub)
+     end} || #{<<"name">> := Name, <<"address">> := Sent, <<"asked">> := Asked} <- Cases].
+
+corpus_a_private_address_with_its_port_is_answered_here_test() ->
+    #{<<"private">> := #{<<"address">> := Sent, <<"names">> := Named, <<"requests">> := Requests,
+                         <<"warnings">> := Want}} = corpus(<<"forwardedPort">>),
+    Warnings = collector(),
+    {Stub, Core} = serving(#{}, #{ip_selector => vpndetection_selectors:header(<<"x-real-ip">>),
+                                  on_warn => sink(Warnings)}),
+    ?assertMatch(#{ip := Named, result := #{is_bogon := true}}, from_header(Core, Sent)),
+    ?assertEqual(Requests, vpndetection_stub:calls(Stub)),
+    ?assertEqual(Want, length(seen(Warnings))),
+    ?assertNotEqual(nomatch, binary:match(hd(seen(Warnings)), <<"as ", Named/binary, ", which">>)),
+    %% Only a proxy writes a port: the client's own lookup still refuses one.
+    ?assertMatch({error, #{kind := bad_request}},
+                 vpndetection:lookup(maps:get(client, Core), <<"45.83.91.1:51234">>)),
+    vpndetection_stub:stop(Stub).
+
+only_the_forms_a_proxy_writes_are_cut_test() ->
+    Long = <<"45.83.91.1:", (binary:copy(<<"1">>, 1000000))/binary>>,
+    Kept = [<<"45.83.91.1:123456">>, <<"45.83.91.1:">>, <<"45.83.91.1:80:80">>, <<"45.83.91.1:8a">>,
+            <<"[45.83.91.1]:80">>, <<"[2001:4860:4860::8888]443">>, <<"[2001:4860:4860::8888]:">>,
+            <<"[2001:4860:4860::8888]:123456">>, <<"[2001:4860:4860::8888">>, <<"[]:80">>, <<"example.com:80">>,
+            <<"2001:4860:4860::8888">>, <<"::1">>, <<"::ffff:45.83.91.1">>, Long],
+    Cut = [{<<" 45.83.91.1:1 ">>, <<"45.83.91.1">>}, {<<"45.83.91.1:99999">>, <<"45.83.91.1">>},
+           {<<"[::1]">>, <<"::1">>}, {<<"[fe80::1%eth0]:443">>, <<"fe80::1%eth0">>}],
+    {Stub, Core} = serving(#{}, #{ip_selector => vpndetection_selectors:header(<<"x-real-ip">>),
+                                  on_warn => fun(_) -> ok end}),
+    [?assertMatch(#{ip := Sent}, from_header(Core, Sent)) || Sent <- Kept],
+    [?assertMatch({Sent, #{ip := Read}}, {Sent, from_header(Core, Sent)}) || {Sent, Read} <- Cut],
+    vpndetection_stub:stop(Stub).
+
 %%% --------------------------------------------------- what a framework cannot
 
 enriches_without_blocking_when_no_condition_is_configured_test() ->
@@ -723,6 +773,10 @@ core(Stub, Options) ->
 
 fixed(Ip) ->
     fun(_View) -> Ip end.
+
+from_header(Core, Value) ->
+    {ok, Found} = vpndetection_middleware:evaluate(Core, view(undefined, #{<<"x-real-ip">> => Value})),
+    Found.
 
 %% A PROXY header is the connecting peer's word, so only a trusted balancer's is
 %% read: from anywhere else, or with no source in it, the socket peer answers.

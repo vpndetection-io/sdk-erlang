@@ -2,6 +2,17 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.7.2 - 2026-12-29
+
+### Features
+
+- Middleware: recognize three more crawlers ([`c6b407e`](https://github.com/vpndetection-io/sdk-erlang/commit/c6b407e2ad2bcd52c610ca5aeefa208bd7ed6f4c))
+
+### Fixes
+
+- Middleware: read a visitor's address a proxy wrote with its port ([`86f3730`](https://github.com/vpndetection-io/sdk-erlang/commit/86f373020382d044250a7026f8a2a7eab050251a))
+- Refuse a base URL with an @ past its host ([`38cbfd3`](https://github.com/vpndetection-io/sdk-erlang/commit/38cbfd39ff512f5b936fc5254bd885916c391fa9))
+
 ## 4.7.1 - 2026-12-28
 
 ### Fixes

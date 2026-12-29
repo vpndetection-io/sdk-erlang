@@ -12,11 +12,16 @@
 -module(vpndetection_selectors).
 
 -export([framework_ip/0, xff/1, header/1, proxy_protocol/1, resolve/2, trim/1]).
+%% The core reads every selector's answer through this.
+-export([without_port/1]).
 %% What the selectors above do, exported so each is called by name: a core that holds one
 %% keeps working when a newer version of this module is loaded.
 -export([framework_address/1, from_xff/2, from_header/2, from_proxy_protocol/2]).
 
 -export_type([view/0, selector/0]).
+
+%% Longer than any address a proxy writes with its port, brackets and a zone included.
+-define(MAX_PORTED_BYTES, 128).
 
 %% Enough of an incoming request for a selector to work with, whatever framework
 %% it came from. An adapter supplies one of these per request.
@@ -95,6 +100,48 @@ from_header(Name, View) ->
             end
     end.
 
+%% @private
+%% Some proxies write the address they saw with its port, `45.83.91.1:51234' or
+%% `[2001:db8::1]:443', which is no address: its lookup failed and the request was let
+%% through. Only these forms are cut, so a bare IPv6 address is read whole, and a longer
+%% text is left alone unread, since a visitor writes these headers.
+-spec without_port(binary()) -> binary().
+without_port(Value) when byte_size(Value) > ?MAX_PORTED_BYTES ->
+    Value;
+without_port(<<$[, Bracketed/binary>> = Value) ->
+    case binary:split(Bracketed, <<"]">>) of
+        [V6, After] ->
+            case (After =:= <<>> orelse is_port_suffix(After)) andalso is_ipv6(V6) of
+                true -> vpndetection_bogon:unmapped(V6);
+                false -> Value
+            end;
+        _ ->
+            Value
+    end;
+without_port(Value) ->
+    case binary:split(Value, <<":">>) of
+        [V4, Port] ->
+            case is_port_number(Port) andalso is_ipv4(V4) of
+                true -> V4;
+                false -> Value
+            end;
+        _ ->
+            Value
+    end.
+
+is_port_suffix(<<$:, Port/binary>>) -> is_port_number(Port);
+is_port_suffix(_) -> false.
+
+is_port_number(Digits) ->
+    byte_size(Digits) >= 1 andalso byte_size(Digits) =< 5
+        andalso lists:all(fun(C) -> C >= $0 andalso C =< $9 end, binary_to_list(Digits)).
+
+is_ipv4(Text) ->
+    element(1, inet:parse_ipv4strict_address(binary_to_list(Text))) =:= ok.
+
+is_ipv6(Text) ->
+    element(1, inet:parse_ipv6strict_address(binary_to_list(vpndetection_bogon:unzoned(Text)))) =:= ok.
+
 %% @doc A header's value without the whitespace around it, byte by byte: a visitor
 %% writes these, and `string:trim/1' raises `badarg' on a byte that is no UTF-8,
 %% which failed the request.
@@ -133,7 +180,11 @@ proxy_protocol(Trusted) when is_list(Trusted) ->
 -spec from_proxy_protocol([tuple()], view()) -> binary() | undefined.
 from_proxy_protocol(Ranges, View) ->
     Peer = framework_address(View),
-    case in_ranges(Peer, Ranges) of
+    Source = case Peer of
+        undefined -> undefined;
+        _ -> without_port(Peer)
+    end,
+    case in_ranges(Source, Ranges) of
         true -> proxied(View, Peer);
         false -> Peer
     end.

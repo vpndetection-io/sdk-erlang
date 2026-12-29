@@ -80,6 +80,15 @@ corpus_a_private_address_with_its_port_is_answered_here_test() ->
                  vpndetection:lookup(maps:get(client, Core), <<"45.83.91.1:51234">>)),
     vpndetection_stub:stop(Stub).
 
+%% The PROXY header is trusted by the peer's address, a port on it or not.
+a_balancer_s_address_with_its_port_is_still_trusted_test() ->
+    {Stub, Core} = serving(#{<<"is_vpn">> => true},
+                           #{ip_selector => vpndetection_selectors:proxy_protocol([<<"10.0.0.0/8">>]),
+                             block_condition => #{is_vpn => true}}),
+    View = (view(<<"10.0.0.2:51234">>, #{}))#{proxy_address => fun() -> ?PUBLIC_IP end},
+    ?assertMatch({ok, #{blocked := true, ip := ?PUBLIC_IP}}, vpndetection_middleware:evaluate(Core, View)),
+    vpndetection_stub:stop(Stub).
+
 only_the_forms_a_proxy_writes_are_cut_test() ->
     Long = <<"45.83.91.1:", (binary:copy(<<"1">>, 1000000))/binary>>,
     Kept = [<<"45.83.91.1:123456">>, <<"45.83.91.1:">>, <<"45.83.91.1:80:80">>, <<"45.83.91.1:8a">>,

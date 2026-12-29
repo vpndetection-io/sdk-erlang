@@ -139,6 +139,11 @@ new() ->
 %% 65535 raises `{badarg, {base_url, port_out_of_range}}', and a `base_url' that is no text
 %% raises `{badarg, {base_url, not_text}}'.
 %%
+%% An `@' anywhere past the host, a path's included, raises `{badarg, {base_url,
+%% at_sign_not_written_as_percent_40}}', with a transport of your own too: a password holding
+%% a raw `/', `?' or `#' ends the host early, and the API key would go to what is left. Write
+%% such a password's characters, and a path's `@', percent-encoded (`%40' for `@').
+%%
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
 %% `cache' `false' or a map whose `max' and `ttl_ms' are integers of 1 or more;
@@ -1362,6 +1367,10 @@ base_url(Options) ->
     catch
         %% The stack of a failed conversion holds the URL, and so any login.
         error:_ -> erlang:error({badarg, {base_url, not_text}})
+    end,
+    case vpndetection_http:at_past_host(Url) of
+        true -> erlang:error({badarg, {base_url, at_sign_not_written_as_percent_40}});
+        false -> ok
     end,
     {Bare, Login, Sendable} = vpndetection_http:split_login(Url),
     {Kept, Held} = case Sendable orelse maps:is_key(http, Options) of

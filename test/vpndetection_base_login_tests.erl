@@ -42,11 +42,7 @@ a_link_from_a_client_built_by_an_older_release_holds_no_login_test() ->
 
 a_login_the_transport_cannot_send_is_refused_without_printing_it_test_() ->
     [{binary_to_list(Base), fun() ->
-        Raised = try vpndetection:new(#{base_url => Base}) of
-            _ -> built
-        catch
-            Class:Reason:Stack -> {Class, Reason, Stack}
-        end,
+        Raised = raised(#{base_url => Base}),
         ?assertMatch({error, {badarg, {base_url, unsendable_login}}, _}, Raised),
         ?assertEqual(nomatch, binary:match(printed(Raised), <<"s3cret">>)),
         %% A transport of the caller's own may send it, so only the default one refuses.
@@ -54,12 +50,54 @@ a_login_the_transport_cannot_send_is_refused_without_printing_it_test_() ->
         ?assertEqual(nomatch, binary:match(printed(Custom), <<"s3cret">>)),
         {ok, Link} = sign_in_link(Custom),
         ?assertEqual(nomatch, binary:match(Link, <<"s3cret">>))
-     end} || Base <- [<<"http://user:s3cret pw@example.com">>, <<"http://user:s3cret/pw@example.com">>,
-                      <<"http://user:s3cret@pw@example.com">>, <<"http://user:s3cret#pw@example.com">>,
-                      <<"http://user:s3cret?pw@example.com">>, <<"http://user:s3cret%zz@example.com">>,
+     end} || Base <- [<<"http://user:s3cret pw@example.com">>, <<"http://user:s3cret@pw@example.com">>,
+                      <<"http://user:s3cret%zz@example.com">>,
                       <<"ftp://user:s3cret@example.com">>, <<"user:s3cret@example.com">>,
                       <<"//user:s3cret@example.com">>, <<"http://us", 233, "r:s3cret@example.com">>,
                       <<"http://user:s3cret%E9@example.com">>, <<"http://user:s3cret%E2%82%AC@example.com">>]].
+
+%% A raw `/', `?' or `#' in a password ends the host early, so the key would go to the user's name,
+%% whichever transport sends it. Nothing raised or answered holds any part of the URL.
+corpus_a_password_that_ends_the_host_early_is_refused_test_() ->
+    #{<<"refused">> := Refused} = base_url_login(),
+    Parts = [<<"alice">>, <<"s3cret">>, <<"123">>, <<"456">>, <<"api.vpndetection.io">>, <<"example.com">>],
+    [{binary_to_list(Base), fun() -> assert_refused(Base, Parts) end} || Base <- Refused].
+
+%% The same for any `@' past the host: an empty port, a password's own `@' before the `/', a
+%% password spread over lines, a login before the host, and an `@' a path means to hold.
+an_at_sign_past_the_host_is_refused_test_() ->
+    Parts = [<<"alice">>, <<"s3cret">>, <<"456">>, <<"edge">>, <<"corp">>, <<"example.com">>],
+    [{binary_to_list(Base), fun() -> assert_refused(Base, Parts) end}
+     || Base <- [<<"https://alice:/456@api.example.com">>, <<"https://alice:12@3/456@api.example.com">>,
+                 <<"https://alice:123\n/456@api.example.com">>, <<"https://alice:123/45\n6@api.example.com">>,
+                 <<"http://user:s3cret/pw@example.com">>, <<"http://user:s3cret#pw@example.com">>,
+                 <<"http://user:s3cret?pw@example.com">>, <<"http://user:123/s3cret pw@example.com">>,
+                 <<"https://proxy.example.com/v1/@edge">>, <<"https://proxy.example.com/a@b">>,
+                 <<"https://proxy.example.com/my team@corp">>,
+                 <<"https://proxy.example.com:8443/my team@corp">>,
+                 <<"https://[::1]:8443/my team@corp">>, <<"https://proxy.example.com?q=a b@corp">>,
+                 <<"localhost:8080/my team@corp">>, <<"https://proxy.example.com:/my team@corp">>,
+                 <<"https://user:s3cret@proxy.example.com/my team@corp">>,
+                 <<"//proxy.example.com/@edge">>]].
+
+corpus_a_base_url_with_no_raw_at_sign_past_its_host_builds_test() ->
+    #{<<"accepted">> := Accepted} = base_url_login(),
+    [vpndetection:close(vpndetection:new(#{base_url => Base}))
+     || Base <- Accepted ++ [<<"https://user:pw@proxy.example.test/v1">>,
+                             <<"https://proxy.example.test:8443/v1/%40edge?to=%40x">>]].
+
+assert_refused(Base, Parts) ->
+    Http = fun(_) -> error(sent) end,
+    Options = #{base_url => Base, api_key => <<"vpnd_test-key">>, cache => false},
+    Raised = [raised(Options), raised(Options#{http => Http})],
+    [?assertMatch({error, {badarg, {base_url, at_sign_not_written_as_percent_40}}, _}, R) || R <- Raised],
+    Got = vpndetection_middleware:new(#{base_url => Base, api_key => <<"vpnd_test-key">>}),
+    ?assertMatch({error, {bad_option, base_url, at_sign_not_written_as_percent_40, _}}, Got),
+    %% The stack names this module, whose name holds `base_login'.
+    Said = printed({[{Class, Reason} || {Class, Reason, _} <- Raised], Got}),
+    [?assertEqual({Part, nomatch}, {Part, binary:match(Said, Part)}) || Part <- Parts],
+    [?assertEqual({Part, nomatch}, {Part, binary:match(printed(Stack), Part)})
+     || {_, _, Stack} <- Raised, Part <- [<<"alice:">>, <<"s3cret">>, <<"api.">>, <<"proxy.example">>]].
 
 a_login_holding_a_percent_escape_httpc_decodes_is_taken_test() ->
     Client = vpndetection:new(#{base_url => <<"http://us%40er:s3cret%C3%A9@example.com">>, cache => false}),
@@ -79,29 +117,24 @@ a_base_url_that_is_no_text_is_refused_without_printing_it_test() ->
     ?assertMatch({error, {badarg, {base_url, not_text}}, _}, Raised),
     ?assertEqual(nomatch, binary:match(printed(Raised), <<"s3cret">>)).
 
-an_at_sign_past_the_host_is_no_login_test() ->
-    Client = vpndetection:new(#{base_url => <<"https://proxy.example.com/a@b">>, cache => false,
-                                http => fun(_) -> {error, x} end}),
-    ?assertEqual(<<"https://proxy.example.com/a@b">>, maps:get(base_url, Client)),
+%% A client kept from a release that took an `@' past the host still links to the host it sends to.
+a_kept_client_s_at_sign_past_the_host_is_no_login_test() ->
+    Client = kept(<<"https://proxy.example.com/a@b">>),
     ?assertMatch({ok, <<"https://proxy.example.com/a@b/oauth/authorize?", _/binary>>}, sign_in_link(Client)).
 
-%% A custom transport takes any base URL, so an `@' in its path is no login, and a login with
-%% no scheme goes back where it was.
+%% An `@' in a kept client's path is no login, and a login with no scheme goes back where it was.
 an_unusual_base_url_keeps_its_host_test() ->
-    Http = fun(_) -> {error, x} end,
-    Path = vpndetection:new(#{base_url => <<"https://proxy.example.com/my team@corp">>, cache => false,
-                              http => Http}),
+    Path = kept(<<"https://proxy.example.com/my team@corp">>),
     ?assertEqual(<<"https://proxy.example.com/my team@corp">>, vpndetection_http:base_url(Path)),
     ?assertMatch({ok, <<"https://proxy.example.com/my team@corp/oauth/", _/binary>>}, sign_in_link(Path)),
     Bare = <<"user:s3cret@example.com//v1">>,
-    Login = vpndetection:new(#{base_url => Bare, cache => false, http => Http}),
+    Login = vpndetection:new(#{base_url => Bare, cache => false, http => fun(_) -> {error, x} end}),
     ?assertEqual(<<"example.com//v1">>, maps:get(base_url, Login)),
     ?assertEqual(Bare, vpndetection_http:base_url(Login)).
 
 an_at_sign_in_the_path_of_an_unreadable_url_moves_no_host_test_() ->
     [{binary_to_list(Base), fun() ->
-        Client = vpndetection:new(#{base_url => Base, cache => false, http => fun(_) -> {error, x} end}),
-        ?assertEqual(Base, maps:get(base_url, Client)),
+        Client = kept(Base),
         ?assertEqual(Base, vpndetection_http:base_url(Client)),
         {ok, Link} = sign_in_link(Client),
         ?assertEqual({0, byte_size(Base)}, binary:match(Link, Base))
@@ -114,10 +147,9 @@ an_at_sign_in_the_path_of_an_unreadable_url_moves_no_host_test_() ->
 a_login_before_an_unreadable_path_with_an_at_sign_moves_no_host_test() ->
     Test = self(),
     Http = fun(#{url := Url}) -> Test ! {asked, Url}, {error, x} end,
-    Base = <<"https://user:", ?SECRET/binary, "@proxy.example.com/my team@corp">>,
-    Client = vpndetection:new(#{base_url => Base, api_key => <<"vpnd_test-key">>, cache => false,
-                                retries => 0, http => Http}),
-    ?assertEqual(<<"https://proxy.example.com/my team@corp">>, maps:get(base_url, Client)),
+    New = vpndetection:new(#{base_url => <<"https://user:", ?SECRET/binary, "@proxy.example.com">>,
+                             api_key => <<"vpnd_test-key">>, cache => false, retries => 0, http => Http}),
+    Client = New#{base_url := <<"https://proxy.example.com/my team@corp">>},
     {ok, Link} = sign_in_link(Client),
     ?assertMatch(<<"https://proxy.example.com/my team@corp/oauth/", _/binary>>, Link),
     {error, _} = vpndetection:lookup(Client, ?IP),
@@ -129,19 +161,9 @@ a_key_never_goes_to_a_host_guessed_from_an_unreadable_url_test() ->
     Test = self(),
     Http = fun(#{url := Url}) -> Test ! {asked, Url}, {error, x} end,
     Base = <<"https://proxy.example.com:/my team@corp">>,
-    Client = vpndetection:new(#{base_url => Base, api_key => <<"vpnd_test-key">>, cache => false,
-                                retries => 0, http => Http}),
-    {error, _} = vpndetection:lookup(Client, ?IP),
+    New = vpndetection:new(#{api_key => <<"vpnd_test-key">>, cache => false, retries => 0, http => Http}),
+    {error, _} = vpndetection:lookup(New#{base_url := Base}, ?IP),
     receive {asked, Url} -> ?assertEqual(<<Base/binary, "/", ?IP/binary>>, Url) end.
-
-%% What follows a port may be the rest of a password that starts with digits, so the default
-%% transport, which cannot send such a URL, refuses it rather than print it.
-digits_that_may_be_a_password_are_refused_by_the_default_transport_test_() ->
-    [{binary_to_list(Base), fun() ->
-        ?assertError({badarg, {base_url, unsendable_login}},
-                     vpndetection:new(#{base_url => Base, cache => false}))
-     end} || Base <- [<<"http://user:123/s3cret pw@example.com">>,
-                      <<"https://proxy.example.com:8443/my team@corp">>]].
 
 %% With an API key, every API request carries that key alone: httpc would send the login as Basic
 %% in its place.
@@ -200,6 +222,26 @@ authorizations(Request) ->
     [Value || Line <- binary:split(Request, <<"\r\n">>, [global]),
               [Name, Value] <- [binary:split(Line, <<": ">>)],
               string:lowercase(Name) =:= <<"authorization">>].
+
+%% A client as a release that took any base URL built it.
+kept(Base) ->
+    New = vpndetection:new(#{cache => false, http => fun(_) -> {error, x} end}),
+    New#{base_url := Base}.
+
+raised(Options) ->
+    try vpndetection:new(Options) of
+        _ -> built
+    catch
+        Class:Reason:Stack -> {Class, Reason, Stack}
+    end.
+
+base_url_login() ->
+    Path = case filelib:is_regular("testdata/testdata.json") of
+        true -> "testdata/testdata.json";
+        false -> filename:join([code:lib_dir(vpndetection), "..", "..", "..", "..", "testdata", "testdata.json"])
+    end,
+    {ok, Raw} = file:read_file(Path),
+    maps:get(<<"baseUrlLogin">>, json:decode(Raw)).
 
 sign_in_link(Client) ->
     vpndetection:oauth_authorization_url(Client, <<"id">>, <<"https://a.test/cb">>, <<"c">>).

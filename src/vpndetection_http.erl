@@ -8,7 +8,7 @@
 
 -export([ensure_ready/0, httpc_fun/0, get_json/5, post_json/5, get_redirect/4, get_stream/4, escape/1, conforms/2]).
 -export([oauth_request/3, oauth_json_request/3, oauth/4]).
--export([split_login/1, base_url/1, without_login/1, port_fits/1]).
+-export([split_login/1, base_url/1, without_login/1, port_fits/1, at_past_host/1]).
 %% The default transport, which a client names by module so a release upgrade keeps it working.
 -export([send/1]).
 
@@ -377,6 +377,16 @@ oauth_request(#{timeout_ms := TimeoutMs, user_agent := Agent} = Client, Path, Fo
             Request#{method := post, headers := Headers ++ [FormType], body => form(Form)}
     end.
 
+%% @private
+%% Whether an `@' stands past a URL's host, in its path, query or fragment. A raw `/', `?' or
+%% `#' in a password ends the host there, so `https://alice:123/456@api.vpndetection.io' names
+%% the host `alice', where the API key would go. No pattern tells that from a path's own `@'.
+-spec at_past_host(binary()) -> boolean().
+at_past_host(Url) ->
+    %% The scheme and its slashes are taken in one piece, or `//user@host' read as a path.
+    Pattern = "^(?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?)[^/?#]*[/?#][^@]*@",
+    re:run(Url, Pattern, [{capture, none}]) =:= match.
+
 %% @doc Take the login (`user:password@') off a base URL, so a client keeps it apart from the URL
 %% it prints. `Sendable' says whether httpc can send it: with a login it cannot, such as one
 %% holding a space, every call fails.
@@ -413,8 +423,8 @@ sendable(Url, Login) ->
 %% An `@' before the first `/', `?' or `#' ends the login there, whatever the path holds. With none
 %% there, whatever stands before the last `@' is taken for the login, unless the text up to that
 %% mark is a host, with or without a port: then the `@' is in the path, and taking it for a login's
-%% end would name another host. After a port it may still be a password that starts with digits, so
-%% the default transport, which cannot send such a URL anyway, refuses it.
+%% end would name another host. `new/1' refuses an `@' past the host before this reads one, so
+%% that second case is the sign-in link of a client kept from a release that took such a URL.
 unsendable(Url) ->
     Start = "^((?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?))",
     Host = "(?:\\[[^\\]@/?#]*\\]|[^\\[\\]:@/?#]+)",
@@ -424,8 +434,7 @@ unsendable(Url) ->
         [Prefix, Login, Rest] ->
             {<<Prefix/binary, Rest/binary>>, Login, false};
         nomatch ->
-            Ported = Start ++ Host ++ ":[0-9]+[/?#].*@",
-            {Url, undefined, re:run(Url, Ported, [dotall, {capture, none}]) =:= nomatch}
+            {Url, undefined, true}
     end.
 
 first_match(_Url, []) ->

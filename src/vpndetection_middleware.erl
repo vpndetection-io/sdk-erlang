@@ -809,8 +809,8 @@ client(Options) ->
             {error, {bad_option, base_url, not_text, <<"base_url must be a binary or a string">>}};
         error:{badarg, {base_url, at_sign_not_written_as_percent_40}} ->
             {error, {bad_option, base_url, at_sign_not_written_as_percent_40,
-                     <<"base_url holds an @ past its host: write it as %40, and a password's /, ? and # "
-                       "percent-encoded too">>}};
+                     <<"Write an @ past the host in base_url as %40. Percent-encode any slash, "
+                       "backslash, ?, #, tab or newline in the password too.">>}};
         error:{badarg, {base_url, unsendable_login}} ->
             {error, {bad_option, base_url, unsendable_login,
                      <<"base_url holds a user and password the default transport cannot send">>}};

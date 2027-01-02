@@ -400,7 +400,8 @@ oauth_request(#{timeout_ms := TimeoutMs, user_agent := Agent} = Client, Path, Fo
 -spec at_past_host(binary()) -> boolean().
 at_past_host(Url) ->
     %% The scheme and its slashes are taken in one piece, or `//user@host' read as a path.
-    Pattern = "^(?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?)[^/?#]*[/?#][^@]*@",
+    %% URL parsers disagree on where a host containing a backslash, tab or newline ends.
+    Pattern = "^(?>(?:(?:[A-Za-z][A-Za-z0-9+.-]*:)?//)?)[^/?#\\\\\t\r\n]*[/?#\\\\\t\r\n][^@]*@",
     re:run(Url, Pattern, [{capture, none}]) =:= match.
 
 %% @doc Take the login (`user:password@') off a base URL, so a client keeps it apart from the URL

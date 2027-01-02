@@ -78,7 +78,11 @@ an_at_sign_past_the_host_is_refused_test_() ->
                  <<"https://[::1]:8443/my team@corp">>, <<"https://proxy.example.com?q=a b@corp">>,
                  <<"localhost:8080/my team@corp">>, <<"https://proxy.example.com:/my team@corp">>,
                  <<"https://user:s3cret@proxy.example.com/my team@corp">>,
-                 <<"//proxy.example.com/@edge">>]].
+                 <<"//proxy.example.com/@edge">>,
+                 <<"https://proxy.example.com\\@other.example.com">>,
+                 <<"https://alice:s3cret\t@example.com">>,
+                 <<"https://alice:s3cret\r@example.com">>,
+                 <<"https://alice:s3cret\n@example.com">>]].
 
 corpus_a_base_url_with_no_raw_at_sign_past_its_host_builds_test() ->
     #{<<"accepted">> := Accepted} = base_url_login(),

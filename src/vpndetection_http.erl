@@ -72,7 +72,7 @@
 -define(MANAGER, httpc_vpndetection_httpc).
 %% The run of inets, as its profile supervisor, in which this library last started the profile, or
 %% `false' where the profile proved to be the application's. Unset, or `true' as 4.6 recorded it, after a hot
-%% upgrade: both are taken as this library's own, unless a profile found running has a proxy.
+%% upgrade, both are taken as this library's own unless the application set its own options.
 -define(OWN_PROFILE, {?MODULE, own_profile}).
 %% The run of inets in which a profile was last found running: another than the one above once the
 %% application has started the profile itself after a restart.
@@ -81,6 +81,11 @@
 %% that writing it never overwrites the record of a caller that has just started the profile,
 %% which counts for more.
 -define(THEIR_PROFILE, {?MODULE, their_profile}).
+%% httpc's defaults for settings the client never changes.
+-define(NEVER_SET, [{proxy, {undefined, []}}, {https_proxy, {undefined, []}}, {pipeline_timeout, 0},
+                    {max_pipeline_length, 2}, {keep_alive_timeout, 120000}, {cookies, disabled},
+                    {verbose, false}, {ipfamily, inet}, {ip, default}, {port, default},
+                    {socket_opts, []}, {unix_socket, undefined}, {max_connections_open, infinity}]).
 %% How many idle connections to one host are kept for the next request. Past it a
 %% request opens a connection of its own and closes it, so none ever waits.
 -define(IDLE_CONNECTIONS, 64).
@@ -125,13 +130,13 @@ restore_profile() ->
             note(persistent_term:get(?OWN_PROFILE, unset), Inets)
     end.
 
-%% A client kept across a hot upgrade sends its first request here, the record unset or `true': a
-%% profile with a proxy is the application's, since this library sets none. A profile marked as the
+%% A client kept across a hot upgrade sends its first request here with the record unset or `true'.
+%% A profile with the application's settings belongs to it. A profile marked as the
 %% application's is left as it is: `ours/0' reads that mark, and a caller that has started the
 %% profile since may have written the record that a `false' here would replace.
 note(Record, Inets) when Record =:= unset; Record =:= true ->
     Marked = Record =:= unset andalso persistent_term:get(?THEIR_PROFILE, false),
-    case Marked orelse proxied() of
+    case Marked orelse set_up_by_another() of
         true when Marked ->
             ok;
         true ->
@@ -156,9 +161,19 @@ note(_Recorded, _Inets) ->
 seen(undefined) -> ok;
 seen(Inets) -> persistent_term:put(?SEEN_PROFILE, Inets).
 
-proxied() ->
-    {ok, Proxies} = httpc:get_options([proxy, https_proxy], ?PROFILE),
-    lists:any(fun({_, Proxy}) -> Proxy =/= {undefined, []} end, Proxies).
+set_up_by_another() ->
+    {ok, Held} = httpc:get_options(all, ?PROFILE),
+    lists:any(fun set_by_another/1, Held).
+
+set_by_another({max_sessions, Sessions}) ->
+    not lists:member(Sessions, [2, ?IDLE_CONNECTIONS]);
+set_by_another({max_keep_alive_length, Length}) ->
+    not lists:member(Length, [5, 0]);
+set_by_another({Name, Value}) ->
+    case lists:keyfind(Name, 1, ?NEVER_SET) of
+        {_, Default} -> Value =/= Default;
+        false -> false
+    end.
 
 ours() ->
     case persistent_term:get(?OWN_PROFILE, unset) of
@@ -174,11 +189,12 @@ start_profile() ->
             _ = is_pid(Inets) andalso persistent_term:put(?OWN_PROFILE, Inets),
             seen(Inets);
         {error, {already_started, _}} ->
-            %% With nothing recorded, it is the application's where it has a proxy or still queues
-            %% requests as httpc does. One an earlier release started has neither, and stays unset.
+            %% An earlier release already turned off queuing. A profile still queuing
+            %% requests or holding other custom settings belongs to the application.
             {ok, Found} = httpc:get_options(all, ?PROFILE),
             _ = persistent_term:get(?OWN_PROFILE, unset) =:= unset
-                andalso (not lists:member({max_keep_alive_length, 0}, Found) orelse proxied())
+                andalso (not lists:member({max_keep_alive_length, 0}, Found)
+                         orelse lists:any(fun set_by_another/1, Found))
                 andalso persistent_term:put(?THEIR_PROFILE, true),
             seen(whereis(httpc_profile_sup))
     end,

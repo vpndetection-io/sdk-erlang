@@ -176,6 +176,32 @@ a_profile_the_application_started_is_not_started_again_for_it_test_() ->
         end
     end}.
 
+%% With no proxy and queuing already off, a fresh profile would still lose the
+%% application's other settings. A client kept across an upgrade may have no record.
+an_application_profile_is_not_recreated_without_its_settings_test_() ->
+    [{lists:flatten(io_lib:format("~0p ~p", [Setting, Record])), fun() ->
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        Keys = [{vpndetection_http, Key} || Key <- [own_profile, seen_profile, their_profile]],
+        _ = [persistent_term:erase(Key) || Key <- Keys],
+        {ok, _} = inets:start(httpc, [{profile, vpndetection_httpc}]),
+        ok = httpc:set_options([{max_keep_alive_length, 0}], vpndetection_httpc),
+        ok = httpc:set_options([Setting], vpndetection_httpc),
+        Client = vpndetection:new(#{base_url => "http://127.0.0.1:1", cache => false, retries => 0}),
+        _ = Record =:= none andalso [persistent_term:erase(Key) || Key <- Keys],
+        {error, _} = vpndetection:lookup(Client, <<"45.83.91.1">>),
+        ok = application:stop(inets),
+        {ok, _} = application:ensure_all_started(inets),
+        try
+            ?assertMatch({error, #{kind := network}}, vpndetection:lookup(Client, <<"45.83.91.1">>)),
+            ?assertEqual(undefined, whereis(httpc_vpndetection_httpc))
+        after
+            ok = vpndetection_http:ensure_ready()
+        end
+    end} || Setting <- [{socket_opts, [{recbuf, 65536}]}, {ipfamily, inet6fb4}, {keep_alive_timeout, 1000},
+                        {max_sessions, 10}, {max_keep_alive_length, 8}],
+            Record <- [kept, none]].
+
 %% A client built by 4.5.0 or older and kept across a hot upgrade has no record of who started the
 %% profile.
 a_client_kept_across_an_upgrade_and_a_restart_of_inets_looks_up_again_test_() ->

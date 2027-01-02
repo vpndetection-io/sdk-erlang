@@ -2,6 +2,27 @@
 
 What each release changed for you, newest first. Each line is a commit's summary, linked to its full description and diff. Releases before 3.3.2 are described by their release commits.
 
+## 4.8.0 - 2027-01-02
+
+### Features
+
+- Read and check the possible values of a database column ([`087a65f`](https://github.com/vpndetection-io/sdk-erlang/commit/087a65f7672132a45d8f585115a90b8594708ffb))
+- Recognize 13 more crawler signatures with allow_bots ([`89e2587`](https://github.com/vpndetection-io/sdk-erlang/commit/89e2587fb2548d288d57d0b4c90a6013569c3122))
+
+### Fixes
+
+- Ignore empty alternatives in a block condition ([`6d1369a`](https://github.com/vpndetection-io/sdk-erlang/commit/6d1369aef3d363d1c023fcee1d8f3fc92759cf5b))
+- Reject signed octets in IPv4-mapped addresses ([`1df10f8`](https://github.com/vpndetection-io/sdk-erlang/commit/1df10f817ec5dfc6760c5b74131773942ab220e7))
+- Keep visitor text out of batch errors the client builds ([`988396a`](https://github.com/vpndetection-io/sdk-erlang/commit/988396a408c65eb6dc965f8fdc99bfb848aaabac))
+- Leave a custom httpc profile to its owner after inets restarts ([`26f1579`](https://github.com/vpndetection-io/sdk-erlang/commit/26f1579d9ee214b256f390537346e0a644123348))
+- Warn once when you set api_key to an empty or blank string ([`da651cd`](https://github.com/vpndetection-io/sdk-erlang/commit/da651cd932eacdf02d20d7f6aec0a86be3791bed))
+- Reject ambiguous logins in base URLs with a custom transport ([`f26dd52`](https://github.com/vpndetection-io/sdk-erlang/commit/f26dd52e25136eac3b5acf41d5b0694df1540006))
+- Stop polling when the next attempt would reach device code expiry ([`9894c26`](https://github.com/vpndetection-io/sdk-erlang/commit/9894c26026a74576deddf483b6b094b2d5d659ec))
+- Reject HTTP logins without both slashes after the scheme ([`c7769ab`](https://github.com/vpndetection-io/sdk-erlang/commit/c7769ab7a841bb35c4ef23f88f19725fc16e5da4))
+- Keep request details out of worker and User-Agent errors ([`52da364`](https://github.com/vpndetection-io/sdk-erlang/commit/52da3649e5a0a49de8ac814b27303ee671f532b5))
+- Keep simultaneous downloads to one path separate ([`1f666f6`](https://github.com/vpndetection-io/sdk-erlang/commit/1f666f675fa6e2f546f96bd63b6389294b08f9e9))
+- Report a transport failure by name without printing its request ([`a2cb4e4`](https://github.com/vpndetection-io/sdk-erlang/commit/a2cb4e43c645f3dd9dc77fae9602bb05c3a71052))
+
 ## 4.7.2 - 2026-12-29
 
 ### Features

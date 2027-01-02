@@ -1368,8 +1368,9 @@ api_key(Key, OnWarn) ->
     Trimmed = trim_blank(key_text(Key)),
     case {Trimmed, lists:any(fun(C) -> C < 32 orelse C =:= 127 end, binary_to_list(Trimmed))} of
         {<<>>, _} ->
-            _ = OnWarn(<<"api_key is blank, so this client sends no key. Check your settings or "
-                         "create a free key at https://app.vpndetection.io">>),
+            _ = OnWarn(<<"api_key is blank, so no API key is set. A middleware block_condition "
+                         "may never match. Check your settings or create a free key at "
+                         "https://app.vpndetection.io">>),
             undefined;
         {<<First, _/binary>>, false} when First >= 128 ->
             %% A header can carry non-ASCII spaces. Keep the bytes the caller set.

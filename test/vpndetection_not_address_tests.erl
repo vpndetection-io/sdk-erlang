@@ -24,7 +24,7 @@ lookup_refuses_text_that_is_no_address_and_sends_nothing_test_() ->
      end} || Text <- Texts].
 
 an_invalid_byte_keeps_its_own_error_alone_and_in_a_batch_test() ->
-    #{<<"notAddresses">> := #{<<"invalidEncoding">> := Encoding, <<"expect">> := Expect}} = testdata(),
+    #{<<"invalidAddressEncoding">> := Encoding, <<"notAddresses">> := #{<<"expect">> := Expect}} = testdata(),
     #{<<"utf8Byte">> := Byte, <<"goodAddress">> := Ip} = Encoding,
     #{<<"message">> := Message, <<"requests">> := Count} = Expect,
     Bad = <<Byte>>,
@@ -38,7 +38,7 @@ an_invalid_byte_keeps_its_own_error_alone_and_in_a_batch_test() ->
     vpndetection:close(Client).
 
 a_batch_error_identifies_the_address_by_its_key_alone_test_() ->
-    #{<<"notAddresses">> := #{<<"batchEntry">> := Entry}} = testdata(),
+    #{<<"batchEntry">> := Entry} = testdata(),
     #{<<"text">> := Text, <<"goodAddress">> := Ip, <<"results">> := Results, <<"cases">> := Cases} = Entry,
     [?_test(begin
         {Client, Sent} = batch_reply([Text, Ip], Results, Errors),
@@ -48,6 +48,31 @@ a_batch_error_identifies_the_address_by_its_key_alone_test_() ->
         ?assertEqual(1, Sent()),
         vpndetection:close(Client)
     end) || #{<<"errors">> := Errors, <<"kind">> := Kind} <- Cases].
+
+a_batch_worker_exit_keeps_the_request_out_of_every_error_test() ->
+    Http = fun(Request) -> exit({transport_stopped, Request}) end,
+    Client = vpndetection:new(#{http => Http, api_key => <<"dummy-setting">>, cache => false}),
+    Ips = [<<"8.8.8.8">>, <<"1.1.1.1">>],
+    Got = vpndetection:lookup_batch(Client, Ips),
+    [begin
+        {error, #{kind := network, retryable := false, message := Message}} = maps:get(Ip, Got),
+        ?assertEqual(nomatch, binary:match(Message, [<<"dummy-setting">> | Ips]))
+     end || Ip <- Ips],
+    vpndetection:close(Client).
+
+bad_agent_options_do_not_print_the_visitors_text_test() ->
+    {Client, Sent} = recording(),
+    Ip = <<"8.8.8.8">>,
+    Other = <<"1.1.1.1">>,
+    Text = <<"visitor text">>,
+    {error, #{kind := bad_request, message := Single}} =
+        vpndetection:lookup(Client, Ip, #{user_agent => {bad, Text}}),
+    Agents = #{Ip => null, Other => Text},
+    Answers = vpndetection:lookup_batch(Client, [Ip, Other], #{user_agents => Agents}),
+    #{Ip := {error, #{kind := bad_request, message := Batch}}, Other := {error, _}} = Answers,
+    [?assertEqual(nomatch, binary:match(Message, [Ip, Other, Text])) || Message <- [Batch, Single]],
+    ?assertEqual(0, Sent()),
+    vpndetection:close(Client).
 
 batch_reply(Ips, Results, Errors) ->
     Count = atomics:new(1, []),

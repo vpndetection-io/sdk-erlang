@@ -927,7 +927,15 @@ send(Client, Ips, Agents, Options, Concurrency, Land) ->
 %% so a worker that dies without answering cannot hang the batch.
 dispatch(Fun, Land, [Item | Rest], Limit, Pending, Done, Acc) when map_size(Pending) < Limit ->
     Parent = self(),
-    {Pid, _Mon} = spawn_monitor(fun() -> Parent ! {?BATCH_TAG, self(), Fun(Item)} end),
+    {Pid, _Mon} = spawn_monitor(fun() ->
+        %% A transport exception can carry the full request, including the key.
+        %% Keep it out of the worker's exit report as well as the caller's error.
+        try Fun(Item) of
+            Result -> Parent ! {?BATCH_TAG, self(), Result}
+        catch
+            _:_ -> exit(lookup_failed)
+        end
+    end),
     dispatch(Fun, Land, Rest, Limit, Pending#{Pid => Item}, Done, Acc);
 dispatch(_Fun, _Land, [], _Limit, Pending, _Done, Acc) when map_size(Pending) =:= 0 ->
     Acc;
@@ -936,22 +944,22 @@ dispatch(Fun, Land, Queue, Limit, Pending, Done, Acc) ->
         {?BATCH_TAG, Pid, Result} ->
             dispatch(Fun, Land, Queue, Limit, Pending, Done#{Pid => Result}, Acc);
         %% Only a worker's: the caller's own monitors are not this batch's to consume.
-        {'DOWN', _Mon, process, Pid, Reason} when is_map_key(Pid, Pending) ->
+        {'DOWN', _Mon, process, Pid, _Reason} when is_map_key(Pid, Pending) ->
             %% Signals between a pair of processes keep their order, so a result
             %% sent before the worker exited is already in Done by now.
             Item = maps:get(Pid, Pending),
             Answers = case maps:find(Pid, Done) of
                 {ok, Result} -> Result;
-                error -> maps:from_list([{Ip, {error, worker_died(Reason)}} || Ip <- Item])
+                error -> maps:from_list([{Ip, {error, worker_died()}} || Ip <- Item])
             end,
             Land(Item, Answers),
             dispatch(Fun, Land, Queue, Limit, maps:remove(Pid, Pending), maps:remove(Pid, Done),
                      Acc#{Item => Answers})
     end.
 
-worker_died(Reason) ->
+worker_died() ->
     #{kind => network, retryable => false,
-      message => iolist_to_binary(io_lib:format("lookup worker exited: ~p", [Reason]))}.
+      message => <<"lookup worker exited before returning an answer">>}.
 
 %% A bogon or a cached answer costs no request; `miss' is what goes to the API.
 local(Client, Ip, Agent) ->
@@ -1222,9 +1230,9 @@ check_options(Options) ->
         {true, false, _, _} ->
             refused(io_lib:format("retries must be an integer of 0 or more, not ~p", [Retries]));
         {true, true, error, _} ->
-            refused(io_lib:format("user_agent must be a binary or a string, not ~p", [Agent]));
+            refused(<<"user_agent must be a binary or a string">>);
         {true, true, {ok, _}, false} ->
-            refused(io_lib:format("user_agents must be a map of address to agent, not ~p", [Agents]))
+            refused(<<"user_agents must be a map of address to agent">>)
     end.
 
 %% The agent to send, `undefined' for none: an empty one is none, as the API

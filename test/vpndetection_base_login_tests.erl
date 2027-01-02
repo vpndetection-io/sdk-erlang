@@ -79,10 +79,19 @@ an_at_sign_past_the_host_is_refused_test_() ->
                  <<"localhost:8080/my team@corp">>, <<"https://proxy.example.com:/my team@corp">>,
                  <<"https://user:s3cret@proxy.example.com/my team@corp">>,
                  <<"//proxy.example.com/@edge">>,
+                 <<"http:alice:s3cret@example.com">>,
+                 <<"HTTPS:alice:s3cret@example.com">>,
+                 <<"https:s3cret@example.com">>,
                  <<"https://proxy.example.com\\@other.example.com">>,
                  <<"https://alice:s3cret\t@example.com">>,
                  <<"https://alice:s3cret\r@example.com">>,
                  <<"https://alice:s3cret\n@example.com">>]].
+
+a_six_digit_port_with_a_login_is_a_port_error_test() ->
+    Base = <<"https://alice:s3cret@example.com:700000/v1">>,
+    ?assertError({badarg, {base_url, port_out_of_range}}, vpndetection:new(#{base_url => Base})),
+    ?assertMatch({error, {bad_option, base_url, port_out_of_range, _}},
+                 vpndetection_middleware:new(#{base_url => Base, api_key => <<"k">>})).
 
 corpus_a_base_url_with_no_raw_at_sign_past_its_host_builds_test() ->
     #{<<"accepted">> := Accepted} = base_url_login(),

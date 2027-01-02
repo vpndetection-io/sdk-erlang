@@ -143,8 +143,9 @@ new() ->
 %%
 %% An `@' anywhere past the host, a path's included, raises `{badarg, {base_url,
 %% at_sign_not_written_as_percent_40}}', with a transport of your own too: a password holding
-%% a raw `/', `?' or `#' ends the host early, and the API key would go to what is left. Write
-%% such a password's characters, and a path's `@', percent-encoded (`%40' for `@').
+%% a raw `/', `?' or `#' ends the host early, and the API key would go to what is left.
+%% Include both slashes after the HTTP scheme. Percent-encode a slash, backslash,
+%% `?', `#', tab or newline in the password and write a path's `@' as `%40'.
 %%
 %% `timeout_ms' is milliseconds from 1 to 4294967295, or `infinity' for no bound,
 %% `retries' an integer of 0 or more, `concurrency' an integer of 1 or more, and
@@ -1401,15 +1402,16 @@ base_url(Options) ->
         true -> erlang:error({badarg, {base_url, at_sign_not_written_as_percent_40}});
         false -> ok
     end,
+    %% Check the port first. A six-digit port can make the login unreadable too.
+    case maps:is_key(http, Options) orelse vpndetection_http:port_fits(Url) of
+        true -> ok;
+        false -> erlang:error({badarg, {base_url, port_out_of_range}})
+    end,
     {Bare, Login, Sendable} = vpndetection_http:split_login(Url),
-    {Kept, Held} = case Sendable orelse maps:is_key(http, Options) of
+    case Sendable orelse maps:is_key(http, Options) of
         false -> erlang:error({badarg, {base_url, unsendable_login}});
         true when Login =:= undefined -> {Bare, undefined};
         true -> {Bare, vpndetection_key:wrap(Login)}
-    end,
-    case maps:is_key(http, Options) orelse vpndetection_http:port_fits(Kept) of
-        true -> {Kept, Held};
-        false -> erlang:error({badarg, {base_url, port_out_of_range}})
     end.
 
 %% Refused here without the value: the `function_clause' or `badarg' of converting one that

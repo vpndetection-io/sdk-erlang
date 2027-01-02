@@ -864,12 +864,12 @@ key(Addr, Agent) -> {Addr, Agent}.
 
 batch(Client, Unique, Agents, Options, Concurrency) ->
     {Answered, Pending} = lists:foldl(fun(Ip, {Acc, Rest}) ->
-        case utf8(Ip) =:= Ip andalso local(Client, Ip, maps:get(Ip, Agents, undefined)) of
+        case unicode:characters_to_binary(Ip) =:= Ip andalso local(Client, Ip, maps:get(Ip, Agents, undefined)) of
             {ok, Result} -> {Acc#{Ip => {ok, Result}}, Rest};
             miss -> {Acc, [Ip | Rest]};
             %% No JSON body can carry it, and it is no address: its own error, never
             %% the error of the addresses sent beside it.
-            false -> {Acc#{Ip => refused(<<"'", (utf8(Ip))/binary, "' is not an IP address">>)}, Rest}
+            false -> {Acc#{Ip => refused(<<"not a valid IP address">>)}, Rest}
         end
     end, {#{}, []}, Unique),
     maps:merge(Answered, rounds(Client, lists:reverse(Pending), Agents, Options, Concurrency, #{})).
@@ -1022,7 +1022,7 @@ batch_answer(Ip, Results, Errors) ->
             {error, vpndetection_error:from_entry(Status, Message)};
         _ ->
             {error, #{kind => server_error, retryable => false, status => 200,
-                      message => <<"the batch answer did not include ", Ip/binary>>}}
+                      message => <<"the batch answer has no readable entry for this address">>}}
     end.
 
 get_json(Client, Path, Query, Member) ->

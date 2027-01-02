@@ -23,6 +23,42 @@ lookup_refuses_text_that_is_no_address_and_sends_nothing_test_() ->
         vpndetection:close(Client)
      end} || Text <- Texts].
 
+an_invalid_byte_keeps_its_own_error_alone_and_in_a_batch_test() ->
+    #{<<"notAddresses">> := #{<<"invalidEncoding">> := Encoding, <<"expect">> := Expect}} = testdata(),
+    #{<<"utf8Byte">> := Byte, <<"goodAddress">> := Ip} = Encoding,
+    #{<<"message">> := Message, <<"requests">> := Count} = Expect,
+    Bad = <<Byte>>,
+    {Client, Sent} = batch_reply([Ip], #{Ip => vpndetection_stub:answer(Ip)}, #{}),
+    {error, Error} = vpndetection:lookup(Client, Bad),
+    ?assertMatch(#{kind := bad_request, message := Message, retryable := false}, Error),
+    ?assertEqual(Count, Sent()),
+    Answers = vpndetection:lookup_batch(Client, [Bad, Ip]),
+    ?assertMatch(#{Bad := {error, Error}, Ip := {ok, _}}, Answers),
+    ?assertEqual(1, Sent()),
+    vpndetection:close(Client).
+
+a_batch_error_identifies_the_address_by_its_key_alone_test_() ->
+    #{<<"notAddresses">> := #{<<"batchEntry">> := Entry}} = testdata(),
+    #{<<"text">> := Text, <<"goodAddress">> := Ip, <<"results">> := Results, <<"cases">> := Cases} = Entry,
+    [?_test(begin
+        {Client, Sent} = batch_reply([Text, Ip], Results, Errors),
+        #{Text := {error, Error}, Ip := {ok, _}} = vpndetection:lookup_batch(Client, [Text, Ip]),
+        ?assertEqual(Kind, atom_to_binary(maps:get(kind, Error))),
+        ?assertEqual(nomatch, binary:match(maps:get(message, Error), Text)),
+        ?assertEqual(1, Sent()),
+        vpndetection:close(Client)
+    end) || #{<<"errors">> := Errors, <<"kind">> := Kind} <- Cases].
+
+batch_reply(Ips, Results, Errors) ->
+    Count = atomics:new(1, []),
+    Http = fun(#{body := Body}) ->
+        ok = atomics:add(Count, 1, 1),
+        #{<<"ips">> := Ips} = json:decode(Body),
+        Response = #{<<"results">> => Results, <<"errors">> => Errors},
+        {ok, #{status => 200, headers => [], body => iolist_to_binary(json:encode(Response))}}
+    end,
+    {vpndetection:new(#{http => Http, retries => 0, cache => false}), fun() -> atomics:get(Count, 1) end}.
+
 %% The parser refuses nothing the API reads: each address still goes out, a zoned public
 %% IPv6 one as passed.
 an_address_is_still_sent_test_() ->

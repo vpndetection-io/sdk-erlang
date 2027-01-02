@@ -23,7 +23,7 @@ a_dataset_is_streamed_to_disk_whole_test_() ->
         ?assertEqual({ok, Payload}, file:read_file(Path)),
         %% The bytes are in the file the caller named, and the working file it was
         %% assembled in is gone.
-        ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>)),
+        ?assertEqual([], filelib:wildcard(binary_to_list(Path) ++ "*.part")),
         done(Origin, Client, Path)
     end}.
 
@@ -59,7 +59,7 @@ a_build_no_longer_kept_is_a_bad_request_with_its_410_sent_once_test_() ->
         [?assertMatch({error, #{kind := bad_request, status := 410}}, R) || R <- Results],
         ?assertEqual(3, vpndetection_origin:hits(Origin, ?DOWNLOAD_PATH)),
         ?assertEqual(0, vpndetection_origin:hits(Origin, <<"/dataset">>)),
-        ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>)),
+        ?assertEqual([], filelib:wildcard(binary_to_list(Path) ++ "*.part")),
         done(Origin, Client, Path)
     end}.
 
@@ -105,7 +105,7 @@ a_truncated_transfer_fails_and_leaves_nothing_behind_test_() ->
         {error, #{message := Message}} = Result,
         ?assertNotEqual(nomatch, binary:match(Message, <<"the transfer failed after">>)),
         ?assertEqual(false, filelib:is_file(Path)),
-        ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>)),
+        ?assertEqual([], filelib:wildcard(binary_to_list(Path) ++ "*.part")),
         done(Origin, Client, Path)
     end}.
 
@@ -151,7 +151,7 @@ a_refused_link_leaves_no_partial_file_test_() ->
         {error, #{message := Message}} = Result,
         ?assertNotEqual(nomatch, binary:match(Message, <<"object storage refused">>)),
         ?assertEqual(false, filelib:is_file(Path)),
-        ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>)),
+        ?assertEqual([], filelib:wildcard(binary_to_list(Path) ++ "*.part")),
         done(Origin, Client, Path)
     end}.
 
@@ -170,7 +170,7 @@ an_unlicensed_dataset_is_refused_once_carrying_the_api_rc_test_() ->
         %% Retries are 3 on this client. A 4xx is a client error, so trying again
         %% cannot change the answer and must not be attempted.
         ?assertEqual(1, vpndetection_origin:hits(Origin, ?DOWNLOAD_PATH)),
-        ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>)),
+        ?assertEqual([], filelib:wildcard(binary_to_list(Path) ++ "*.part")),
         done(Origin, Client, Path)
     end}.
 
@@ -259,13 +259,95 @@ a_link_with_a_port_past_65535_ends_at_once_test_() ->
                                    message => <<"the URL's port is past 65535">>}}, Got),
             ?assert(Took < 5000),
             ?assertEqual(none, receive {logged, _, Line} -> Line after 500 -> none end),
-            ?assertEqual(false, filelib:is_file(<<Path/binary, ".part">>))
+            ?assertEqual([], filelib:wildcard(binary_to_list(Path) ++ "*.part"))
         after
             logger:remove_handler(Handler),
             gen_tcp:close(Listener),
             vpndetection:close(Client)
         end
     end}.
+
+%% Pause after the first write, before the transfer can replace the destination.
+killing_a_download_leaves_only_the_previous_file_test() ->
+    with_directory(fun(Dir) ->
+        Path = filename:join(Dir, <<"current">>),
+        ok = file:write_file(Path, <<"old">>, [exclusive]),
+        Pid = paused(Path, <<"new">>),
+        Ref = monitor(process, Pid),
+        ?assertEqual(2, length(entries(Dir))),
+        exit(Pid, kill),
+        receive {'DOWN', Ref, process, Pid, killed} -> ok end,
+        ?assertEqual(["current"], after_cleanup(Dir, 100)),
+        ?assertEqual({ok, <<"old">>}, file:read_file(Path))
+    end).
+
+a_download_needs_no_spare_characters_in_the_file_name_test() ->
+    with_directory(fun(Dir) ->
+        Path = filename:join(Dir, binary:copy(<<"x">>, 253)),
+        ?assertEqual({ok, 3}, transfer(Path, <<"new">>, fun() -> ok end)),
+        ?assertEqual({ok, <<"new">>}, file:read_file(Path))
+    end).
+
+downloads_to_the_same_path_at_once_write_separate_files_test() ->
+    with_directory(fun(Dir) ->
+        Path = filename:join(Dir, <<"current">>),
+        Bodies = [binary:copy(<<I>>, 256) || I <- lists:seq(1, 8)],
+        Callers = [paused(Path, Body) || Body <- Bodies],
+        [Pid ! finish || Pid <- Callers],
+        Results = [receive {Pid, Result} -> Result end || Pid <- Callers],
+        ?assertEqual(lists:duplicate(length(Callers), {ok, 256}), Results),
+        {ok, Data} = file:read_file(Path),
+        ?assert(lists:member(Data, Bodies)),
+        ?assertEqual(["current"], entries(Dir))
+    end).
+
+a_transport_exception_leaves_no_temporary_file_test() ->
+    with_directory(fun(Dir) ->
+        Path = filename:join(Dir, <<"current">>),
+        ?assertError(interrupted, transfer(Path, <<"new">>, fun() -> error(interrupted) end)),
+        ?assertEqual([], entries(Dir))
+    end).
+
+paused(Path, Data) ->
+    Parent = self(),
+    Pid = spawn_link(fun() ->
+        Pause = fun() ->
+            Parent ! {self(), written},
+            receive finish -> ok end
+        end,
+        Parent ! {self(), transfer(Path, Data, Pause)}
+    end),
+    receive {Pid, written} -> unlink(Pid), Pid end.
+
+transfer(Path, Data, AfterWrite) ->
+    Http = fun(#{sink := #{fold := Fold, acc := Acc}}) ->
+                   {ok, Next} = Fold(Data, Acc),
+                   AfterWrite(),
+                   {ok, #{headers => [], written => byte_size(Data), acc => Next}};
+              (_) ->
+                   {ok, #{status => 302, headers => [{<<"location">>, <<"https://storage.example/file">>}],
+                          body => <<>>}}
+           end,
+    Client = vpndetection:new(#{http => Http, api_key => <<"k">>, cache => false}),
+    try vpndetection:database_download(Client, <<"dataset">>, csvgz, Path)
+    after vpndetection:close(Client) end.
+
+with_directory(Test) ->
+    Dir = scratch(binary_to_list(binary:encode_hex(crypto:strong_rand_bytes(12)))),
+    ok = file:make_dir(Dir),
+    try Test(Dir) after ok = file:del_dir_r(Dir) end.
+
+entries(Dir) ->
+    {ok, Entries} = file:list_dir(Dir),
+    Entries.
+
+%% The download's monitor and this test receive separate exit signals.
+after_cleanup(Dir, Tries) ->
+    case entries(Dir) of
+        [_, _ | _] when Tries > 0 ->
+            receive after 10 -> after_cleanup(Dir, Tries - 1) end;
+        Names -> Names
+    end.
 
 origin() ->
     Origin = vpndetection_origin:start(#{}),
@@ -279,7 +361,7 @@ done(Origin, Client, Path) ->
     vpndetection_origin:stop(Origin),
     case Path of
         undefined -> ok;
-        _ -> _ = file:delete(Path), _ = file:delete(<<Path/binary, ".part">>), ok
+        _ -> _ = file:delete(Path), ok
     end.
 
 scratch(Name) ->

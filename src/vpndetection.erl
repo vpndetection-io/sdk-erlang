@@ -512,10 +512,9 @@ database_download_url(Client, Id, Format, Options) ->
 %% @doc Download one dataset file to `Path', and answer how many bytes landed.
 %%
 %% The transfer is streamed, so nothing beyond a single chunk is ever held in
-%% memory whatever the dataset weighs. The bytes go to a neighboring `.part' file
-%% that is renamed only once the whole body has arrived: a transfer that dies
-%% halfway leaves neither a truncated file that reads as a complete dataset nor a
-%% `.part' for the next attempt to append to.
+%% memory whatever the dataset weighs. Each transfer writes its own `.part' file
+%% beside the destination and renames it once the whole body has arrived.
+%% If two transfers finish, the last rename wins.
 %%
 %% The client's `timeout_ms' bounds the wait between chunks here rather than the
 %% whole transfer, because a deadline that suits a lookup is the wrong one for a
@@ -534,9 +533,19 @@ database_download(Client, Id, Format, Path, Options) ->
     case check_transfer_options(Options) of
         ok ->
             Dest = bin(Path),
-            Partial = <<Dest/binary, ".part">>,
-            case file:open(Partial, [write, binary, raw]) of
-                {ok, Fd} -> to_file(Client, Id, Format, Options, Dest, Partial, Fd);
+            Partial = partial(Dest),
+            case file:open(Partial, [write, exclusive, binary, raw]) of
+                {ok, Fd} ->
+                    Watcher = watch(Partial),
+                    try to_file(Client, Id, Format, Options, Dest, Partial, Fd)
+                    catch
+                        Class:Raised:Stack ->
+                            _ = file:close(Fd),
+                            discard(Partial),
+                            erlang:raise(Class, Raised, Stack)
+                    after
+                        Watcher ! done
+                    end;
                 {error, Reason} -> {error, io_error(Partial, Reason)}
             end;
         {error, Error} ->
@@ -753,6 +762,25 @@ oauth_create_pkce() ->
 -spec oauth_pkce_challenge(binary() | string()) -> binary().
 oauth_pkce_challenge(Verifier) ->
     vpndetection_oauth:pkce_challenge(bin(Verifier)).
+
+%% A long destination name may leave no room for a suffix.
+partial(Dest) ->
+    Suffix = binary:encode_hex(crypto:strong_rand_bytes(12), lowercase),
+    case byte_size(filename:basename(Dest)) > 200 of
+        true -> filename:join(filename:dirname(Dest), <<"download.", Suffix/binary, ".part">>);
+        false -> <<Dest/binary, ".", Suffix/binary, ".part">>
+    end.
+
+%% A killed process runs no after clause. Only watch a file we opened exclusively.
+watch(Partial) ->
+    Caller = self(),
+    spawn(fun() ->
+        Monitor = erlang:monitor(process, Caller),
+        receive
+            done -> ok;
+            {'DOWN', Monitor, process, Caller, _Reason} -> discard(Partial)
+        end
+    end).
 
 to_file(Client, Id, Format, Options, Dest, Partial, Fd) ->
     Sink = #{acc => Fd, fold => fun(Chunk, Handle) ->

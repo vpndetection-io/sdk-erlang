@@ -33,7 +33,7 @@ a_timeout_no_call_can_keep_is_refused_before_any_request_test() ->
     ],
     [?assertMatch({error, #{kind := bad_request, retryable := false}}, R) || R <- Refusals],
     ?assertEqual(0, vpndetection_stub:calls(Stub)),
-    ?assertNot(filelib:is_file(Path ++ ".part")),
+    ?assertEqual([], filelib:wildcard(Path ++ "*.part")),
     vpndetection_stub:stop(Stub).
 
 timeouts() ->

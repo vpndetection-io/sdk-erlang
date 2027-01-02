@@ -128,7 +128,7 @@ a_call_while_inets_is_stopped_is_a_network_error_without_the_key_test_() ->
         assert_secrets_nowhere([Outcomes, Text]),
         Stopped = {error, #{kind => network, retryable => true, message => <<"{httpc_failed,noproc}">>}},
         ?assertEqual([{Name, Stopped} || {Name, _} <- Calls], Outcomes),
-        ?assertEqual(false, filelib:is_file(Path ++ ".part")),
+        ?assertEqual([], filelib:wildcard(Path ++ "*.part")),
         %% Retried as any other network error is.
         ?assertEqual(3, attempts())
     end}.

@@ -171,8 +171,11 @@ poll_device_token(Client, ClientId, #{device_code := Code, expires_in := Expires
     poll(Client, ClientId, Code, Options, {Wait, Now, Deadline}, first_interval(Device)).
 
 poll(Client, ClientId, Code, Options, {Wait, Now, Deadline} = Clock, Interval) ->
-    Wait(min(Interval * 1000, max(Deadline - Now(), 0))),
-    case Now() >= Deadline of
+    Left = max(Deadline - Now(), 0),
+    Delay = Interval * 1000,
+    Wait(min(Delay, Left)),
+    %% A timer can wake a tick early even when we asked to wait to expiry.
+    case Left =< Delay orelse Now() >= Deadline of
         true ->
             {error, vpndetection_error:local_expiry()};
         false ->

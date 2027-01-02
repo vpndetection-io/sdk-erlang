@@ -561,6 +561,18 @@ bounded(Fun) ->
         error(still_running_after_15s_which_is_a_loop_that_never_ends)
     end.
 
+%% The timer can wake just before the monotonic clock reaches the deadline.
+a_wait_to_the_deadline_ends_the_poll_even_if_the_timer_wakes_early_test() ->
+    {Clock, {Wait, Now}} = fake_clock(),
+    Early = fun(Ms) -> Wait(Ms - 1) end,
+    Http = fun(_) -> {ok, #{status => 400, headers => [], body => <<"{\"error\":\"access_denied\"}">>}} end,
+    Client = vpndetection:new(#{http => Http, retries => 0, cache => false}),
+    Device = #{device_code => <<"mo_dc_x">>, expires_in => 1, interval => 1},
+    {error, Error} = vpndetection:oauth_poll_device_token(Client, ?CLIENT_ID, Device, #{clock => {Early, Now}}),
+    ?assertEqual([999], waits(Clock)),
+    ?assertMatch(#{error_code := <<"expired_token">>}, Error),
+    ?assertNot(maps:is_key(status, Error)).
+
 %% A device built by hand may hold a fractional `expires_in'. No sleep takes a float, so
 %% the poll raised `timeout_value' at the deadline; it waits whole milliseconds.
 a_fractional_expiry_waits_whole_milliseconds_and_expires_test_() ->

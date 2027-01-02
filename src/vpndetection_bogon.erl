@@ -68,7 +68,7 @@ unzoned(Ip) ->
 %% mapped, and stays IPv6.
 -spec unmapped(binary()) -> binary().
 unmapped(Ip) when is_binary(Ip) ->
-    case binary:match(Ip, <<":">>) =/= nomatch andalso inet:parse_address(binary_to_list(Ip)) of
+    case binary:match(Ip, <<":">>) =/= nomatch andalso strict(binary_to_list(Ip)) of
         {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> list_to_binary(inet:ntoa(v4_of(Hi, Lo)));
         _ -> Ip
     end.
@@ -86,7 +86,7 @@ unmapped(Ip) when is_binary(Ip) ->
 -spec canonical(binary()) -> binary().
 canonical(Ip) when is_binary(Ip) ->
     case binary:match(Ip, <<":">>) =/= nomatch andalso binary:match(Ip, <<"%">>) =:= nomatch
-         andalso inet:parse_address(binary_to_list(Ip)) of
+         andalso strict(binary_to_list(Ip)) of
         {ok, {0, 0, 0, 0, 0, 16#ffff, Hi, Lo}} -> list_to_binary(inet:ntoa(v4_of(Hi, Lo)));
         {ok, Addr} when tuple_size(Addr) =:= 8 -> ipv6_text(Addr);
         _ -> Ip

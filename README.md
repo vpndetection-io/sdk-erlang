@@ -258,9 +258,13 @@ Refresh it daily, and build the new table before you delete the old one. Do that
 
 `database_download_url/3` gives you the link alone, which soon expires. `database_list/1` has every database, with a `<<"standing">>` of `<<"licensed">>` on the ones you may fetch, and [an evaluation](https://vpndetection.io/contact?purpose=evaluation&subject=Evaluation+license&utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang) gets you a look at the rest. `database_download/5` takes the `build` that one of our webhooks names, for up to seven days. `database_downloads/1` lists the last 50 times someone tried to fetch a file, refusals included, and `database_downloads/2` takes a `limit` of up to 200. [The database API](https://docs.vpndetection.io/integrations/database-api?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang) and [the formats](https://docs.vpndetection.io/database/formats?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang) have the details.
 
+`vpndetection:database_metadata(Client, <<"vpn_provider_v3">>)` gives you the columns under `<<"schema">>`, grouped by file format. The `features` column has a `<<"values">>` list. Each entry gives you the `<<"value">>` to match in the file, such as `<<"kill_switch">>`, a `<<"label">>` to show a reader and a `<<"description">>`. A column with no fixed set of choices leaves out the list.
+
 ## For apps that sign people in
 
 People who have a VPNDetection account can sign in to a program of yours with it. None of the calls below sends your key. The [scopes and tokens](https://docs.vpndetection.io/api/auth?utm_source=readme&utm_medium=referral&utm_campaign=sdk-erlang#oauth-tokens) are explained once, for every language.
+
+Keep sign-in replies out of logs. Erlang prints every field in the map, including the access token, refresh token and any API key the person picked.
 
 ### Sign in with OAuth (device flow)
 

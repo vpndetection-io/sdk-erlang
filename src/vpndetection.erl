@@ -418,7 +418,9 @@ license_types() ->
 database_list(Client) ->
     get_json(Client, <<"/api/v1/database/list">>, [], {<<"databases">>, {list, database_shape()}}).
 
-%% @doc What is inside one dataset: schema, samples, row count, sizes.
+%% @doc The schema, samples, row count and sizes of a database file. A column with a
+%% fixed set of choices has a `<<"values">>' list. Each choice gives the `<<"value">>'
+%% to match in the file, a `<<"label">>' to display and a `<<"description">>'.
 -spec database_metadata(client(), binary() | string()) ->
     {ok, map()} | {error, vpndetection_error:error()}.
 database_metadata(Client, Id) ->
@@ -1158,8 +1160,11 @@ database_shape() ->
               {<<"versions">>, {list, Version}, true}]}.
 
 metadata_shape() ->
+    Choice = {object, [{<<"value">>, string, true}, {<<"label">>, string, true},
+                       {<<"description">>, string, true}]},
+    %% Like a plan field, the list may be absent but never null.
     Column = {object, [{<<"name">>, string, true}, {<<"type">>, string, true},
-                       {<<"description">>, string, false}]},
+                       {<<"description">>, string, false}, {<<"values">>, {list, Choice}, plan}]},
     {object, [{<<"id">>, string, true}, {<<"update_freq">>, string, false}, {<<"updated">>, date, true},
               {<<"entries">>, integer, true}, {<<"schema">>, {map_of, {list, Column}}, true},
               {<<"sample">>, {map_of, {list, object}}, false}, {<<"size">>, {map_of, integer}, false},

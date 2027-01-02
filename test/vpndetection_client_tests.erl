@@ -861,6 +861,31 @@ assert_unreadable(Body, Call) ->
     ?assertMatch({error, #{kind := server_error, retryable := true, status := 200}}, Call(Client)),
     ?assertEqual(2, counters:get(Sent, 1)).
 
+%% A column with no list omits the key. Each choice in a list needs all three strings.
+database_metadata_checks_each_choice_test_() ->
+    {ok, Raw} = file:read_file("testdata/testdata.json"),
+    #{<<"databaseMetadata">> := Metadata} = json:decode(Raw),
+    #{<<"id">> := Id, <<"schema">> := #{<<"csvgz">> := [Plain, Features]}} = Metadata,
+    #{<<"values">> := [First, Second]} = Features,
+    Call = fun(Client) -> vpndetection:database_metadata(Client, Id) end,
+    Serve = fun(Values) ->
+        Columns = [Plain, Features#{<<"values">> := Values}],
+        iolist_to_binary(json:encode(Metadata#{<<"schema">> := #{<<"csvgz">> => Columns}}))
+    end,
+    Bad = [null, #{}, <<"text">>, [First, null], [First, 1]] ++
+        [[First, Broken] || Key <- [<<"value">>, <<"label">>, <<"description">>],
+                            Broken <- [maps:remove(Key, Second), Second#{Key := null}, Second#{Key := 7}]],
+    [{"columns with and without values", fun() ->
+        Http = fun(_) -> {ok, #{status => 200, headers => [], body => Serve([First, Second])}} end,
+        Client = vpndetection:new(#{http => Http, cache => false, retries => 0}),
+        {ok, #{<<"schema">> := #{<<"csvgz">> := [A, B]}}} = Call(Client),
+        ?assertNot(maps:is_key(<<"values">>, A)),
+        ?assertEqual([First, Second], maps:get(<<"values">>, B))
+    end}] ++
+    [{lists:flatten(io_lib:format("bad values ~0p", [Values])), fun() ->
+        assert_unreadable(Serve(Values), Call)
+    end} || Values <- Bad].
+
 %% A member of the wrong type at any depth, a numeric string where a number is
 %% due among them, a null the spec does not allow, a date the spec's format does
 %% not name, and a member the spec requires that is missing: each is an answer

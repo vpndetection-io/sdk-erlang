@@ -58,8 +58,8 @@ matches(Condition, Result) ->
 %% naming one can never match and the block would silently never fire. An empty
 %% detail object is a real answer, meaning the flag above it is false, so nothing
 %% inside one is reported: `vpn' present but `#{}' is not a plan gap. Inside a
-%% populated object a member the answer left out is one: the AS's `type' is the Data
-%% plan's, so `#{asn => #{type => <<"hosting">>}}' on a free key's answer is reported
+%% populated object a member the answer left out is one. The AS's `type' takes a paid
+%% plan, so `#{asn => #{type => <<"hosting">>}}' on a free key's answer is reported
 %% as `asn.type' and never matches.
 %%
 %% A bogon's answer reports nothing missing: it is synthesized in the widest
@@ -247,11 +247,6 @@ matches_value(_Want, absent) ->
 %% element. A JSON string decodes to a binary, so a list here is always an array.
 matches_value(Want, Got) when is_list(Got) ->
     lists:any(fun(Element) -> matches_value(Want, Element) end, Got);
-%% Reachable only inside an any-of, since a bare one is dropped by its zero
-%% constraint count. It is a term that was written to be ignored, so it matches
-%% nothing rather than comparing as the atom it happens to be.
-matches_value(Want, _Got) when Want =:= undefined; Want =:= null ->
-    false;
 matches_value(Want, Got) when is_map(Want) ->
     case is_bound(Want) of
         true -> matches_bound(Want, Got);
@@ -262,7 +257,11 @@ matches_value(Want, Got) when is_list(Want) ->
         %% A string written as a list rather than a binary, which is what a
         %% caller who typed "nordvpn" without the sigil produces.
         true -> matches_value(list_to_binary(Want), Got);
-        false -> lists:any(fun(Entry) -> matches_value(Entry, Got) end, Want)
+        %% An alternative needs a constraint of its own. Otherwise an empty
+        %% object matches every object, and [true, false] matches every flag.
+        false -> lists:any(fun(Entry) ->
+            constraint_count(Entry) > 0 andalso matches_value(Entry, Got)
+        end, Want)
     end;
 matches_value(Want, Got) when is_binary(Want) ->
     %% Providers are lowercase slugs on the wire and a caller should not have to

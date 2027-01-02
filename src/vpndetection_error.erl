@@ -97,15 +97,22 @@ from_transport({sink_failed, Message}) when is_binary(Message) ->
 %% A transfer that broke after bytes had already reached the sink. NOT retryable
 %% however transient the cause: those bytes are written, and repeating the
 %% request would append a second copy of the body to them.
-from_transport({transfer_failed, Written, Reason}) ->
+from_transport({transfer_failed, Written, Reason}) when is_integer(Written), Written >= 0 ->
     #{kind => network, retryable => false,
       message => iolist_to_binary(io_lib:format("the transfer failed after ~b bytes: ~p",
-                                                [Written, Reason]))};
+                                                [Written, reason_name(Reason)]))};
 %% Nothing can connect to it however often it is asked, so it is not tried again.
 from_transport(port_out_of_range) ->
     #{kind => network, message => <<"the URL's port is past 65535">>, retryable => false};
 from_transport(Reason) ->
-    #{kind => network, message => iolist_to_binary(io_lib:format("~p", [Reason])), retryable => true}.
+    #{kind => network, message => iolist_to_binary(io_lib:format("~p", [reason_name(Reason)])), retryable => true}.
+
+%% A transport can return the entire request as part of the reason. Keep only
+%% the name, including the fault name that the default transport already chose.
+reason_name({httpc_failed, Fault}) when is_atom(Fault) -> {httpc_failed, Fault};
+reason_name(Reason) when is_atom(Reason) -> Reason;
+reason_name(Reason) when is_atom(element(1, Reason)) -> element(1, Reason);
+reason_name(_) -> unknown.
 
 classify(429, undefined, Message) ->
     %% No Retry-After means a quota is spent. Nothing else in the response

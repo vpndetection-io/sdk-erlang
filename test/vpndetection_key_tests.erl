@@ -91,6 +91,23 @@ a_client_kept_across_two_hot_loads_still_sends_its_key_test_() ->
         end
     end}.
 
+%% A custom transport may return its request with the reason for the failure.
+transport_errors_keep_the_name_without_the_request_test_() ->
+    Ip = <<"45.83.91.1">>,
+    [?_test(begin
+        Client = vpndetection:new(#{http => fun(Request) -> {error, Reason(Request)} end,
+                                    api_key => ?KEY, retries => 0, cache => false}),
+        Expected = {error, #{kind => network, retryable => Retry, message => Name}},
+        ?assertEqual(Expected, vpndetection:lookup(Client, Ip)),
+        ?assertEqual(#{Ip => Expected}, vpndetection:lookup_batch(Client, [Ip])),
+        vpndetection:close(Client)
+    end) || {Reason, Retry, Name} <- [
+        {fun(Request) -> {connect_failed, Request} end, true, <<"connect_failed">>},
+        {fun(Request) -> {transfer_failed, 8, {closed, Request}} end, false,
+         <<"the transfer failed after 8 bytes: closed">>},
+        {fun(Request) -> Request end, true, <<"unknown">>}
+    ]].
+
 %% httpc raises rather than answers when a process of inets it calls is not there, and what it
 %% raises quotes the request: the Authorization header, a token in a form, a link's signature.
 %% Each call runs as a server's request does, so that a raise is a crash report in the log.

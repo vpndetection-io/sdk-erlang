@@ -7,6 +7,52 @@
 
 -include_lib("eunit/include/eunit.hrl").
 
+%% Count both destinations. When the middleware builds a client it owns the warning,
+%% and when it receives a client the constructor has already warned.
+only_the_builder_warns_for_an_explicitly_blank_key_test() ->
+    Handler = log_to_self(),
+    try
+        [begin
+             Client = vpndetection:new(#{api_key => Key, cache => false}),
+             [{warning, Line}] = logged(),
+             ?assertNotEqual(nomatch, binary:match(Line, <<"api_key">>)),
+             Warnings = collector(),
+             Options = #{on_warn => sink(Warnings), api_key => Key},
+             {ok, Borrowed} = vpndetection_middleware:new(Options#{client => Client}),
+             ?assertEqual([], seen(Warnings)),
+             vpndetection_middleware:close(Borrowed),
+             {ok, Owned} = vpndetection_middleware:new(Options),
+             ?assertMatch([_], seen(Warnings)),
+             ?assertEqual([], logged()),
+             vpndetection_middleware:close(Owned)
+         end || Key <- [<<>>, "", " ", <<" \r\n\t\v\f">>]],
+        [vpndetection:close(vpndetection:new(Options#{cache => false}))
+         || Options <- [#{}, #{api_key => false}, #{api_key => nil}, #{api_key => <<" padded ">>}]],
+        ?assertEqual([], logged())
+    after
+        ok = logger:remove_handler(Handler)
+    end.
+
+%% The transport accepts these bytes, so it still sends them. The diagnostic
+%% must cover both the byte lists Erlang strings use and UTF-8 binaries.
+non_ascii_spaces_warn_without_changing_the_key_test_() ->
+    [?_test(begin
+        Handler = log_to_self(),
+        try
+            Client = vpndetection:new(#{api_key => Key, cache => false}),
+            ?assertEqual(iolist_to_binary(Key), (maps:get(api_key, Client))()),
+            ?assertMatch([{warning, _}], logged()),
+            vpndetection:close(Client),
+            Warnings = collector(),
+            {ok, Core} = vpndetection_middleware:new(#{api_key => Key, on_warn => sink(Warnings)}),
+            ?assertEqual([], logged()),
+            ?assertMatch([_], seen(Warnings)),
+            vpndetection_middleware:close(Core)
+        after
+            ok = logger:remove_handler(Handler)
+        end
+    end) || Key <- [[16#85], [16#A0], <<16#85/utf8>>, <<16#A0/utf8>>]].
+
 an_empty_or_blank_key_builds_a_keyless_client_and_warns_once_test_() ->
     Blank = ["", <<>>, " ", <<"   ">>, "\t", <<"\n">>, "\r\n", <<" \t\r\n\v\f ">>, [32, 32]],
     [{lists:flatten(io_lib:format("api_key => ~0p", [Key])), fun() ->

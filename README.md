@@ -44,6 +44,8 @@ ask
 
 That's Proton VPN in Seoul. An address can be a tuple, as `inet:peername/1` gives it to you, or text. Clauses are tried from the top, so the order you write them in is the order of the checks. Relays go first because the people on them hide nothing on purpose, and on a paid plan many of them would match a clause about servers too. The last clause asks as well, since a new device is reason enough when nobody can say where it is.
 
+If `api_key` is empty or contains only whitespace, the client warns you once when you build it. Check the value of `VPNDETECTION_API_KEY`. The client trims ASCII whitespace at both ends. Other spaces stay in the key.
+
 ## Let your supervisor own the client
 
 `vpndetection:new/1` starts a process that remembers the last hour's answers. It lives as long as the process that called `new/1`. Make a client in a request handler, and that memory is gone with the request. Make one in the shell, and it's gone after your first exception, since the shell then goes on in a new process. Lookups still work afterwards, but every one goes out to us again, and nothing tells you. So give the client to a process that stays:

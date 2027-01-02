@@ -226,7 +226,7 @@ core(Options, Known, Condition, Client, Owns) ->
     %% Named by module, as the default selector is, so a core kept across code upgrades
     %% keeps working.
     OnWarn = maps:get(on_warn, Options, fun logger:warning/1),
-    unset_key(Options, Client, OnWarn),
+    unset_key(Options, OnWarn),
     unknown_options(Options, ?OPTIONS ++ Known, OnWarn),
     unknown_operators(Condition, OnWarn),
     {ok, #{
@@ -642,32 +642,25 @@ warn(Core, Kind, Message) ->
 
 %% `false' is what `os:getenv/1' answers for a variable that is not set, so a core
 %% built from one has no key: said once, here, because every lookup then goes out
-%% without one. An empty or blank key is the same variable read from a file or a
-%% shell's `${VAR}', and the client judges what is blank (it trims the key as it
-%% takes it), so the core warns where the client it built holds none.
-unset_key(#{client := _}, _Client, _OnWarn) ->
+%% without one. The client itself warns on blank keys.
+unset_key(#{client := _}, _OnWarn) ->
     ok;
-unset_key(#{api_key := false}, _Client, OnWarn) ->
+unset_key(#{api_key := false}, OnWarn) ->
     _ = OnWarn(<<"api_key is false, which os:getenv/1 answers for an unset variable, so no API key is "
                  "set and a block_condition may never match: create a free one at "
                  "https://app.vpndetection.io">>),
     ok;
-unset_key(#{api_key := nil}, _Client, OnWarn) ->
+unset_key(#{api_key := nil}, OnWarn) ->
     _ = OnWarn(<<"api_key is nil, which Elixir's System.get_env/1 answers for an unset variable, so no "
                  "API key is set and a block_condition may never match: create a free one at "
                  "https://app.vpndetection.io">>),
     ok;
-unset_key(#{api_key := null}, _Client, OnWarn) ->
+unset_key(#{api_key := null}, OnWarn) ->
     _ = OnWarn(<<"api_key is null, which is what an unset key in a JSON config decodes to, so no API key "
                  "is set and a block_condition may never match: create a free one at "
                  "https://app.vpndetection.io">>),
     ok;
-unset_key(#{api_key := Key}, #{api_key := undefined}, OnWarn) when Key =/= undefined ->
-    _ = OnWarn(<<"api_key is empty or blank, which is what an unset variable interpolates to, so no API "
-                 "key is set and a block_condition may never match: create a free one at "
-                 "https://app.vpndetection.io">>),
-    ok;
-unset_key(_Options, _Client, _OnWarn) ->
+unset_key(_Options, _OnWarn) ->
     ok.
 
 %% One warning per key that names no option, in key order: it did nothing, and a
@@ -801,7 +794,8 @@ client(Options) ->
     %% `null' is a config file's unset key, which the client takes for a value.
     Carried = maps:filter(fun(Name, Value) -> {Name, Value} =/= {api_key, null} end,
                           maps:with([api_key, base_url], Options)),
-    try vpndetection:new(maps:merge(Base, Carried)) of
+    OnWarn = maps:get(on_warn, Options, fun logger:warning/1),
+    try vpndetection:new(maps:merge(Base, Carried), OnWarn) of
         Client ->
             {ok, Client, true}
     catch
@@ -826,7 +820,7 @@ client(Options) ->
 
 %% A `client' or a `base_url' that is `undefined', `null' or `nil' is left out as if
 %% never written: each raised, at build or on every request. An unset `api_key' stays,
-%% for `unset_key/3' to warn of.
+%% for `unset_key/2' to warn of.
 unset_dropped(Options) ->
     maps:filter(fun(Name, Value) ->
                     not ((Name =:= client orelse Name =:= base_url)
@@ -835,7 +829,7 @@ unset_dropped(Options) ->
 
 %% A core built with no key and no client of the caller's has nothing to say which plan
 %% it is on, and an unset variable reads the same as a key left out, so it is said once.
-%% `false', `nil', `null' and a blank key have their own lines (`unset_key/3'). A
+%% `false', `nil', `null' and a blank key have their own warnings. A
 %% `client' that was looked up and not found leaves the core to build its own the same
 %% way, and says that instead.
 warn_no_key(#{client := Unset} = Options, {ok, #{client := #{api_key := undefined}} = Core} = Built)

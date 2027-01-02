@@ -12,6 +12,7 @@
 -module(vpndetection).
 
 -export([new/0, new/1, close/1]).
+-export([new/2]).
 -export([is_bogon/1, is_bogon/2]).
 -export([lookup/2, lookup/3, lookup_batch/2, lookup_batch/3]).
 -export([my_ip/1, my_ip/2, my_entitlement/1, my_entitlement/2]).
@@ -120,9 +121,10 @@ new() ->
 %% `is_anycast', `hostname', `location' to the country and `asn' without its
 %% `type'. Past the quota each lookup answers `{error, #{kind := quota_exceeded}}'
 %% until the quota resets (see {@link lookup/3}). A paid plan answers more
-%% fields. A batch needs a key on a paid plan. An empty or blank key is read as
-%% unset, and so are `false', which is what `os:getenv/1' answers for a variable
-%% that is not set, and `nil', Elixir's `System.get_env/1' answer for one. The key
+%% fields. A batch needs a key on a paid plan. An empty key or one made of
+%% whitespace logs a warning. Only ASCII whitespace is trimmed. An empty key,
+%% `false' and `nil' all count as unset. The latter two are
+%% how `os:getenv/1' and Elixir's `System.get_env/1' report a missing variable. The key
 %% is trimmed, so one read from a file with its newline works; one still holding a
 %% control character raises `{badarg, {api_key, control_character}}', naming the
 %% cause and not the key, and one that is no text raises `{badarg, {api_key,
@@ -157,10 +159,16 @@ new() ->
 %% ends when the caller does, so build clients somewhere long lived and `close/1'
 %% them when you are done.
 -spec new(options()) -> client().
-new(Options) when not is_map(Options) ->
+new(Options) ->
+    new(Options, fun logger:warning/1).
+
+%% @private
+%% Middleware warnings go to the application's on_warn callback.
+-spec new(options(), fun((binary()) -> term())) -> client().
+new(Options, _) when not is_map(Options) ->
     %% Without the value: a proplist holds the API key, which a `badmap' would print.
     erlang:error({badarg, {options, not_a_map}});
-new(Options) ->
+new(Options, OnWarn) ->
     TimeoutMs = maps:get(timeout_ms, Options, ?DEFAULT_TIMEOUT_MS),
     case valid_timeout(TimeoutMs) of
         true -> ok;
@@ -178,7 +186,7 @@ new(Options) ->
     end,
     CacheOptions = maps:get(cache, Options, #{}),
     check_cache(CacheOptions),
-    Key = api_key(maps:get(api_key, Options, undefined)),
+    Key = api_key(maps:get(api_key, Options, undefined), OnWarn),
     {BaseUrl, Login} = base_url(Options),
     case maps:is_key(http, Options) of
         false -> vpndetection_http:ensure_ready();
@@ -1354,12 +1362,27 @@ cache(Options) ->
 %% writes a header value out as given, so a control character left inside would
 %% reach the wire with every call, and a CR LF would start a header of its own. A
 %% key read from a file ends with a newline, which the trim takes.
-api_key(Key) when Key =:= undefined; Key =:= false; Key =:= nil ->
+api_key(Key, _) when Key =:= undefined; Key =:= false; Key =:= nil ->
     undefined;
-api_key(Key) ->
+api_key(Key, OnWarn) ->
     Trimmed = trim_blank(key_text(Key)),
     case {Trimmed, lists:any(fun(C) -> C < 32 orelse C =:= 127 end, binary_to_list(Trimmed))} of
-        {<<>>, _} -> undefined;
+        {<<>>, _} ->
+            _ = OnWarn(<<"api_key is blank, so this client sends no key. Check your settings or "
+                         "create a free key at https://app.vpndetection.io">>),
+            undefined;
+        {<<First, _/binary>>, false} when First >= 128 ->
+            %% A header can carry non-ASCII spaces. Keep the bytes the caller set.
+            Text = case unicode:characters_to_binary(Trimmed) of
+                Trimmed -> Trimmed;
+                _ -> binary_to_list(Trimmed)
+            end,
+            %% string:trim/1 leaves a nonbreaking space in place.
+            case re:run(Text, "^\\s+$", [unicode, ucp, {capture, none}]) of
+                match -> _ = OnWarn(<<"api_key contains only whitespace. Check your settings.">>);
+                nomatch -> ok
+            end,
+            vpndetection_key:wrap(Trimmed);
         {_, false} -> vpndetection_key:wrap(Trimmed);
         {_, true} -> erlang:error({badarg, {api_key, control_character}})
     end.
